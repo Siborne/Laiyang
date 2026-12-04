@@ -53,7 +53,7 @@
 - [x] 拆解赛制与评分表，给出五赛道各 3 个候选产品及策略判断。
 - [x] 深化“商图引擎”概念：定位、六槽位、零生成保真架构、卖点编译器、叙事滤镜、品类策略。
 - [x] 确定赛道归属与命名：产品定名 **“来样 LAIYANG”**，锁定赛道二（数字创意与视觉设计类）。
-- [x] 产出完整 PRD：`D:\Siborne\dataasker\来样_Laiyang_产品PRD.md`（v1.0，15 节）。
+- [x] 产出完整 PRD：`工作区根目录\来样_Laiyang_产品PRD.md`（v1.0，15 节）。
 - [x] 产出可演示样图矩阵：4 张场景样图 + 1 张四景总览，主体像素逐像素校验通过。
 - [x] 搭建可运行工程骨架：`laiyang/`（server.py / providers.py / pipeline.py / web/index.html / config.example.json），mock 后端四场景全通、HTTP 200、逐像素校验 0 差值。
 - [x] 产出技术方案与 8 天排期：`laiyang/技术方案与8天排期.md`。
@@ -100,11 +100,11 @@
 ## 中间产物与文档
 
 - 本文件：作品策划工作文档。
-- `D:\Siborne\dataasker\来样_Laiyang_产品PRD.md`：产品 PRD v1.0（7466 字，15 节），已修复写入时的字符损坏（3 处替换符 → 0）、压缩作品描述至 280 字（合规 ≤300）、微调落地性取分口径；状态：已交付。
-- `D:\Siborne\dataasker\样图\`：00-四景总览.png、01-日常茶席.png、02-微距细节.png、03-国潮礼赠.png、04-外销复古.png（均 1024×1024）。
-- `D:\Siborne\dataasker\object-extraction-result\`：抠像资产（control 模式通过，主体 bbox 432,744,992,1216）。
-- `D:\Siborne\dataasker\laiyang\`：可运行工程骨架（server / providers / pipeline / web/index.html / config.example.json / 技术方案文档）。
-- `D:\Siborne\dataasker\来样_工程骨架.zip`：整套工程打包交付物（含新工作台 UI 与 selling_points 后端支持）。
-- `D:\Siborne\dataasker\ref\ui-desktop-v2.png`：新版工作台竖排/编排视图 1440×900 截图。
-- `D:\Siborne\dataasker\ref\ui-gallery-v3.png`：图集视图 1440×900 截图（三张成套 + 合格章 + 校验数值）。
-- `D:\Siborne\dataasker\ref\posewear-studio.jpg`：posewear 工作台布局参考图。
+- `工作区根目录\来样_Laiyang_产品PRD.md`：产品 PRD v1.0（7466 字，15 节），已修复写入时的字符损坏（3 处替换符 → 0）、压缩作品描述至 280 字（合规 ≤300）、微调落地性取分口径；状态：已交付。
+- `工作区根目录\样图\`：00-四景总览.png、01-日常茶席.png、02-微距细节.png、03-国潮礼赠.png、04-外销复古.png（均 1024×1024）。
+- `工作区根目录\object-extraction-result\`：抠像资产（control 模式通过，主体 bbox 432,744,992,1216）。
+- `工作区根目录\laiyang\`：可运行工程骨架（server / providers / pipeline / web/index.html / config.example.json / 技术方案文档）。
+- `工作区根目录\来样_工程骨架.zip`：整套工程打包交付物（含新工作台 UI 与 selling_points 后端支持）。
+- `工作区根目录\ref\ui-desktop-v2.png`：新版工作台竖排/编排视图 1440×900 截图。
+- `工作区根目录\ref\ui-gallery-v3.png`：图集视图 1440×900 截图（三张成套 + 合格章 + 校验数值）。
+- `工作区根目录\ref\posewear-studio.jpg`：posewear 工作台布局参考图。

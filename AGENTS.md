@@ -113,7 +113,7 @@
 - session id：`ses_gffe5dc563a14bffez7qJy1Exk9lia1`
 - 时间：2026-12-03 14:34–15:44
 - 消息数：140
-- 目录：`D:\Siborne\dataasker`
+- 目录：`工作区根目录`
 
 相关会话：
 
