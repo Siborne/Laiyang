@@ -17,15 +17,15 @@
 | 本地开发 | `cd laiyang`，再 `python server.py`；默认 `http://127.0.0.1:8899/` |
 | 换端口 | `$env:LAIYANG_PORT=8901; python server.py`（PowerShell） |
 | 类型检查 | 未配置 |
-| 单元测试（全部） | `cd laiyang && python -m unittest discover -s tests -v`（14 个用例） |
+| 单元测试（全部） | `cd laiyang && python -m unittest discover -s tests -v`（16 个用例） |
 | 单元测试（单文件） | `cd laiyang && python -m unittest tests.test_pipeline -v` |
 | 单元测试（单用例） | `cd laiyang && python -m unittest tests.test_pipeline.TrustTests.test_material_overclaim_blocked -v` |
 | Lint（单文件） | 未配置 |
 | Lint（全部） | 未配置 |
 | 格式化 | 未配置 |
 | 构建 | 未配置（静态页面，无构建步骤） |
-| 生成 / 迁移 | 未配置（无数据库、无迁移） |
-| 入口与核心目录 | `laiyang/server.py` 本地服务与接口；`laiyang/pipeline.py` 场景库/抠像/合成/校验；`laiyang/figures.py` 图位/画幅/光位/机位/叙事；`laiyang/trust.py` 诚信校验；`laiyang/providers.py` 可插拔生图后端；`laiyang/web/` 前端（index.html + app.js + style.css）；`laiyang/tests/` 测试；`laiyang/out/` 出图；`laiyang/orders/` 来样单存档 |
+| 生成 / 迁移 | 无数据库、无迁移。素材库预设图由 `laiyang/tools/gen_presets.py` 调用 Seedream 生成 |
+| 入口与核心目录 | `laiyang/server.py` 本地服务与接口；`laiyang/pipeline.py` 场景库/背景库/抠像/合成/校验；`laiyang/figures.py` 图位/画幅/光位/机位/叙事；`laiyang/trust.py` 诚信校验；`laiyang/providers.py` 可插拔生图后端；`laiyang/tools/gen_presets.py` 预设图生成；`laiyang/web/` 前端（index.html + app.js + style.css）；`laiyang/tests/` 测试；`laiyang/out/` 出图；`laiyang/orders/` 来样单存档 |
 | 代码风格 | Python 4 空格缩进、中文注释、类型标注很少；前端原生 DOM、CSS 变量、无框架；沿用现有写法 |
 | 禁止事项 | 不提交 `config.json` 里的密钥；不删除 `reference/`；不把 mock 结果说成真实模型生成；未验证不说「已完成」；不改 `reference/read-image-snapshots` 里的原始快照 |
 
@@ -35,13 +35,13 @@
 改代码 -> python -m py_compile 相关 .py -> 启动服务实测接口 -> 截图/目视检查 -> 再谈完成
 ```
 
-当前有 15 个 unittest 用例，没有 lint。新增行为应补最小可运行测试。
+当前有 16 个 unittest 用例，没有 lint。新增行为应补最小可运行测试。
 
 ## 1. 当前真实状态
 
 ### 1.1 仓库里有什么
 
-根目录不是 Git 仓库。当前内容：
+根目录是 Git 仓库，远端 `https://github.com/Siborne/Laiyang`，分支 `main`。当前内容：
 
 - `laiyang/`：可运行工程（服务、管线、前端、测试、出图、来样单存档）。
 - `来样_Laiyang_产品PRD.md`：产品需求文档 v1.0，15 节。
@@ -50,6 +50,7 @@
 - `.image_gen/laiyang-teacup/`：20 张 1024×1024 背景图（5 品类 × 4 场景），RGB。
 - `.image_gen/laiyang-subjects/`：5 张 1024×1024 白底示意主体，RGB；已通过白底快通道转成 RGBA，存于 `laiyang/assets/subjects/`。
 - `laiyang/assets/subjects/subj-*.png`：5 个品类的 RGBA 主体资产，可直接发样。
+- `laiyang/assets/presets/`：素材库预设图。`camera-*` 8 张、`light-*` 6 张、`bg-*` 16 张、`motif-*` 8 张、`slot-*` 8 张，全部由 Seedream 生成的真实摄影图，不是手绘示意图。
 - `object-extraction-result/4ba08ef29e2d4072b105de5aa23db192.png`：真实 RGBA 白瓷杯（来自聊天记录快照）。
 - `reference/read-image-snapshots/`：聊天记录图片快照，含 33 张，部分为 RGB 截图。
 - `reference/opencode.db`：百度搭子聊天记录数据库（SQLite）。
@@ -63,10 +64,11 @@
 - 品类 5 个，切换品类会同步切换主体、卖点、场景与摘要。
 - 8 个图位（主图/卖点图/细节图/场景 3:4/场景 16:9/尺寸对比/礼盒图/详情长图），可多选，默认 6 个。
 - 真实画幅：1:1 输出 1024×1024，3:4 输出 960×1280，16:9 输出 1280×720，详情长图 750×1000。
-- 机位 5 种、光位 4 种、叙事 5 种（标准商拍 + 外销复古/国潮礼赠/日常餐桌/工艺溯源），均进入 prompt 与合成参数。
-- 三种出图模式：`lock` 像素锁定（默认，`max_pixel_diff=0`）、`i2i` 图生图（主体+图位+机位+光位+纹样多参考图）、`t2i` 文生图。
-- 图位 / 机位 / 光位 / 纹样都有预设图（`laiyang/assets/presets/`），也支持上传替换；参考图按固定顺序送进 provider，前端显示实际用了哪几张。
-- provider 层支持 `openai_compat`（generations + edits multipart）、`gemini`（inlineData 多图）、`comfyui`（{{IMAGE}}/{{REF_n}} 占位符）、`template`（{ref_images}）。
+- 机位 8 种、光位 6 种、背景 16 组、叙事 5 种（标准商拍 + 外销复古/国潮礼赠/日常餐桌/工艺溯源），均进入 prompt 与合成参数。
+- 出图模式不再由用户手选：有主体/参考图走 `i2i`，无图走 `t2i`，mock 与「单张重出勾像素锁定」走 `lock`。
+- 素材库（`/api/state.library`）：机位 / 光位 / 背景 / 纹样 / 构图五组，前端点一格弹出卡片墙选择，支持上传替换；参考图按 `主体 → 图位 → 机位 → 光位 → 背景 → 纹样` 固定顺序送进 provider，前端显示实际用了哪几张。
+- 图位是「构图」（商品位置、占比、文案安全区），背景是独立的环境空镜库，两者解耦；用户选了背景时提示词以背景库为准，不再叠加场景自带环境描述。
+- provider 层支持 `ark`（Seedream 文生图 + 多参考图生图）、`openai_compat`（generations + edits multipart）、`gemini`（inlineData 多图）、`comfyui`（{{IMAGE}}/{{REF_n}} 占位符）、`template`（{ref_images}）。
 - 主体像素零生成：合成只做缩放与回贴；输出前拒绝无 alpha 主体。
 - 校验三项分开：`max_pixel_diff`（回贴一致性）、`border_mismatch_ratio`（白边）、`iou`（真实轮廓，低对比时返回 `null` 显示「不适用」）。
 - 合规章：每张图带 `可上架 / 需复核`；单张重生成不重跑整套。
@@ -76,32 +78,32 @@
 - 卖点冲突检测：手作/收藏 vs 9.9 走量、礼赠 vs 自用、年份 vs 新茶、显瘦 vs 宽松。
 - 货架模拟：200×200 缩略图 + 四叙事 A/B 卡。
 - 移动端 390 宽：无横向滚动，顺序为「填单 → 画布 → 校验」，发样按钮固定底栏。
-- 15 个 unittest：合成越界、无 alpha 拒绝、回贴一致性、5×8 全图位、诚信五类、冲突、接口 422/重出/导出、三种模式与多参考图。
+- 16 个 unittest：合成越界、无 alpha 拒绝、回贴一致性、5×8 全图位、诚信五类、冲突、接口 422/重出/导出、自动路由与多参考图、素材库预设图完整性。
 
 仍未成立或未验证：
 
-- 未接真实生图 API；所有出图来自本地 mock 背景。四类 provider 的图生图代码已实现，但未对真实端点跑通；mock 的 i2i 只模拟构图，结果里标注 mock。
+- 真实 API 已跑通火山方舟 Seedream（文生图 / 多参考图生图），但 `openai_compat`、`gemini`、`comfyui`、`template` 四类仍未对真实端点验证。
+- 图生图结果只做「主色相似 + 需人工核对」的粗筛，不承诺像素级保真；这是架构上的取舍，不是 bug。
 - 抠像默认走「白底快通道」，只适合白底商品照；复杂背景需显式 `LAIYANG_REMBG=1`（首次下载约 1GB 模型）。
 - 未在百度搭子/秒哒托管，没有可访问作品链接。
 - 未录 90 秒演示视频，未准备封面图、300 字描述与正式提交材料。
-- 无 Git、无 CI、无 lint。
+- 无 CI、无 lint。
 
 ### 1.3 已验证与未验证
 
 已验证（2026-12-04）：
 
-- `py_compile` 对 `server.py`、`pipeline.py`、`figures.py`、`trust.py` 通过；`node --check app.js` 通过。
-- 5 品类 × 8 图位 = 40 张接口实测：全部 `max_pixel_diff=0`、`verdict=可上架`、无越界。
-- 桌面 1440×900 全流程：发样 6 张约 6 秒、全部可上架、ZIP 下载成功、历史 20 条、货架与 A/B 有数据、控制台零报错。
-- 移动端 390 宽：`scrollWidth == clientWidth`，无横向滚动。
-- 单张重出、设置弹窗读写、诚信拦截 422 均实测通过。
-- 6 张白底商品照抠像全部通过；3 张非白底截图按预期被拒绝。
-- 三种模式接口实测：`lock` / `i2i` / `t2i` 均返回 `ok`；`i2i` 实际收到 4 张参考图（主体/图位/机位/光位），`t2i` 为 0 张。
-- 前端实测：三种模式按钮、图位模板、机位/光位参考图、8 个母题预设均渲染，控制台零报错。
+- `py_compile` 对 `server.py`、`pipeline.py`、`figures.py`、`trust.py`、`providers.py` 通过；`node --check app.js` 通过。
+- 5 品类 × 8 图位 = 40 张合成实测：全部 `max_pixel_diff=0`、`verdict=可上架`、无越界。
+- 火山方舟 Seedream 真实出图：单张约 12–16 秒，2 张一套 30–32 秒；商品器型、纹样、釉色保持一致，背景服从所选背景库与叙事。
+- 46 张素材库预设图全部由 Seedream 生成并人工目视检查：8 机位、6 光位、16 背景、8 纹样、8 构图；无文字标注、无拼图分格。
+- 桌面 1440×900：素材槽、卡片选择器、9 节点画布、折叠/增删节点、叙事移到右栏，控制台零报错。
+- 移动端 390 宽：`scrollWidth == clientWidth`，选择器两列卡片、标签完整。
+- 16 个 unittest 全通过（含自动路由、素材库预设图完整性）。
 
 未验证：
 
-- 真实生图 API 的出图质量与耗时。
+- `openai_compat` / `gemini` / `comfyui` / `template` 四类后端的真实端点。
 - 非白底复杂背景商品照的抠像效果。
 - 平台托管后的公网访问与演示视频。
 
@@ -184,12 +186,13 @@
 
 ## 7. Git 与共享仓库
 
-当前根目录不是 Git 仓库。若用户初始化或迁入 Git：
+远端 `https://github.com/Siborne/Laiyang`，分支 `main`：
 
 - 改文件前先 `git status -sb`。
 - 不提交 `laiyang/config.json`、`laiyang/out/`、临时截图、密钥。
 - 每个提交只做一件事，提交前跑 `py_compile` 和相关接口验证。
 - 不强制推送、不重写共享分支历史。
+- 预设图（`laiyang/assets/presets/*.png`）要提交，它们是产品的一部分；生成脚本从 `config.json` 读密钥，脚本本身不含凭证。
 
 ## 8. 沟通
 
@@ -210,13 +213,15 @@
 
 ## 10. 下一步优先级
 
-第 1–7 步已完成（基线、合成边界、主体 alpha、校验口径、UI 接线、P0、货架/A-B）。剩余按顺序：
+已完成：基线、合成边界、主体 alpha、校验口径、UI 接线、P0、货架/A-B、Seedream 真实后端、素材库预设图、节点画布重构。
 
-1. **接真实生图后端**：至少跑通一个 `openai_compat` 或 ComfyUI 端点，用真实背景生成一次 6 张套图；记录耗时、失败率与成本。
+剩余按顺序：
+
+1. **素材库继续扩**：机位、光位、背景都还能加；新增时改 `figures.py` / `pipeline.BACKGROUNDS` 与 `tools/gen_presets.py`，三处必须同步。
 2. **复杂背景抠像**：显式开启 `LAIYANG_REMBG=1` 验证 3–5 张非白底商品照；若模型下载不可接受，改为「上传即裁切 + 手动框选」的降级方案。
 3. **批量 SKU（F11，可选）**：一次 10 个 SKU 套同一槽位模板；时间不够就明确标注未实现，不要留空按钮。
 4. **交付材料**：托管到百度搭子/秒哒拿可访问链接；录 90 秒演示；准备 300 字描述、≥1080×720 封面、个人信息；正式提交。
-5. **工程化（有余力）**：初始化 Git、加 CI 跑 unittest、补 lint；不是参赛必需，但便于回溯。
+5. **工程化（有余力）**：加 CI 跑 unittest、补 lint。
 
 ## 11. 指令冲突时的优先级
 

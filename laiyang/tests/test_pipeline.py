@@ -211,10 +211,11 @@ class ApiTests(unittest.TestCase):
         orders = self.get("/api/orders")
         self.assertTrue(any(o["id"] == r["id"] for o in orders["items"]))
 
-    def test_modes_and_reference_images(self):
-        """lock / i2i / t2i 三种模式都必须可用，且 i2i 真的收到多张参考图。"""
+    def test_auto_route_and_reference_images(self):
+        """模式不再手选：有主体图走图生图，没有图走文生图。"""
         st = self.get("/api/state")
-        self.assertEqual([m["key"] for m in st["modes"]], ["lock", "i2i", "t2i"])
+        self.assertNotIn("modes", st)
+        self.assertIn("render_policy", st)
         self.assertTrue(st["slots"][0]["preset"])
         self.assertTrue(st["cameras"][0]["preset"])
         self.assertTrue(st["lights"][0]["preset"])
@@ -226,19 +227,27 @@ class ApiTests(unittest.TestCase):
             "category": cat["key"], "subject_path": subj["rel"],
             "slots": ["hero"], "selling_points": cat["points"][:1],
             "provider": "mock", "camera": "front", "light": "natural",
-            "narrative": "standard",
+            "narrative": "standard", "bg": "studio-white",
         }
-        for mode in ("lock", "i2i", "t2i"):
-            r = self.post("/api/order", dict(base, mode=mode))
-            self.assertTrue(r["ok"], mode)
-            item = r["items"][0]
-            self.assertEqual(item["verify"]["mode"], mode)
-            if mode == "i2i":
-                self.assertGreaterEqual(len(item["verify"]["refs"]), 4)
-                roles = {x["role"] for x in item["verify"]["refs"]}
-                self.assertTrue({"subject", "slot", "camera", "light"} <= roles)
-            if mode == "t2i":
-                self.assertEqual(item["verify"]["refs"], [])
+        # 有主体：自动走图生图语义（mock 后端仍合成，但参考图必须齐全）
+        r = self.post("/api/order", base)
+        self.assertTrue(r["ok"])
+        item = r["items"][0]
+        self.assertGreaterEqual(len(item["verify"]["refs"]), 5)
+        roles = {x["role"] for x in item["verify"]["refs"]}
+        self.assertTrue({"subject", "slot", "camera", "light", "background"} <= roles)
+
+    def test_library_has_ai_presets(self):
+        """机位/光位/背景/纹样都应有成组预设图，而不是只有文字。"""
+        lib = self.get("/api/state")["library"]
+        self.assertGreaterEqual(len(lib["cameras"]), 8)
+        self.assertGreaterEqual(len(lib["lights"]), 6)
+        self.assertGreaterEqual(len(lib["backgrounds"]), 12)
+        self.assertGreaterEqual(len(lib["motifs"]), 8)
+        self.assertGreaterEqual(len(lib["slots"]), 8)
+        for group in ("cameras", "lights", "backgrounds", "motifs", "slots"):
+            self.assertTrue(all(x["rel"] for x in lib[group]), group)
+        self.assertTrue(lib["background_groups"])
 
 
 if __name__ == "__main__":

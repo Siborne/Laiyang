@@ -68,61 +68,30 @@
       </section>
 
       <section class="group">
-        <div class="g-head"><span class="g-no">03</span><span class="g-title">图位</span>
-          <span class="count" id="slotCount">0</span>
-        </div>
-        <div class="slots" id="slotBox"></div>
-        <div class="slot-ref" id="slotRefBox">
-          <div class="ref-head"><span>当前图位模板</span>
-            <button class="g-act" id="btnSlotRefUp">上传自己的模板</button>
-            <input type="file" id="slotRefFile" accept="image/*" hidden>
-          </div>
-          <div class="ref-thumb" id="slotRefThumb"></div>
-          <p class="hint" id="slotRefHint">预设只是构图示意；图生图时会作为第 2 张参考图送入模型。</p>
-        </div>
+        <div class="g-head"><span class="g-no">03</span><span class="g-title">素材槽</span></div>
+        <div class="lib-slots" id="libSlots"></div>
+        <p class="hint" style="margin:8px 13px 12px">点任意一格，从图库里挑机位、光位、背景、纹样。</p>
       </section>
 
       <section class="group">
-        <div class="g-head"><span class="g-no">04</span><span class="g-title">叙事 / 机位 / 光位</span>
-          <span class="mode-pill" id="modePill">像素锁定</span>
+        <div class="g-head"><span class="g-no">04</span><span class="g-title">构图图位</span>
+          <span class="count" id="slotCount">0</span>
         </div>
-        <div class="narr" id="narrBox"></div>
-        <div class="ref-pair">
-          <div class="ref-slot" data-kind="camera">
-            <div class="ref-slot-top"><span>机位参考</span><button class="mini" data-up="camera">换图</button></div>
-            <div class="ref-slot-img" id="cameraRefThumb"></div>
-            <select id="camera"></select>
-          </div>
-          <div class="ref-slot" data-kind="light">
-            <div class="ref-slot-top"><span>光位参考</span><button class="mini" data-up="light">换图</button></div>
-            <div class="ref-slot-img" id="lightRefThumb"></div>
-            <select id="light"></select>
-          </div>
-        </div>
-        <div class="mode-row" id="modeBox"></div>
-        <div class="sel-row">
+        <p class="hint" style="margin:-4px 13px 8px">图位决定商品放哪、占多大，不是背景。</p>
+        <div class="slots" id="slotBox"></div>
+      </section>
+
+      <section class="group">
+        <div class="g-head"><span class="g-no">05</span><span class="g-title">画幅 / SKU</span></div>
+        <div class="sel-row" style="padding:0 13px 13px">
           <label class="sel"><span>画幅</span><select id="ratio"></select></label>
           <label class="sel"><span>SKU</span><input id="sku" value="LAIYANG-001" maxlength="24"></label>
         </div>
       </section>
 
       <section class="group">
-        <div class="g-head"><span class="g-no">05</span><span class="g-title">母题纹样</span>
-          <button class="g-act" id="btnMotifUp">上传</button>
-          <input type="file" id="motifFile" accept="image/*" hidden>
-        </div>
-        <div class="chips" id="motifChips"></div>
-        <div class="motif-row">
-          <img class="motif-thumb" id="motifThumb" alt="纹样">
-          <span class="hint" style="margin:0;flex:1">只叠在背景层，不碰商品像素。</span>
-          <button class="chip sm" id="btnMotifClear">清除</button>
-        </div>
-        <div class="motif-presets" id="motifPresets"></div>
-      </section>
-
-      <section class="group">
         <div class="g-head"><span class="g-no">06</span><span class="g-title">补充要求</span></div>
-        <textarea id="userPrompt" maxlength="300" placeholder="例：整体再亮一点；背景换成浅灰水泥墙；加一点晨雾"></textarea>
+        <textarea id="userPrompt" maxlength="300" placeholder="例：整体再亮一点；台面换成浅灰水泥；加一点晨雾"></textarea>
         <div class="counter"><span id="promptCount">0</span>/300</div>
       </section>
     </aside>
@@ -141,35 +110,13 @@
 
       <div class="board" id="board">
         <svg class="wire" id="wire" preserveAspectRatio="none"></svg>
-        <div class="nodes" id="nodes">
-          <div class="node" data-node="1">
-            <span class="n-no">1</span>
-            <div class="n-title">商品主体</div>
-            <div class="n-body"><img id="nodeThumb" alt="商品主体"></div>
-            <div class="n-cap">像素已锁定 · 不参与生成</div>
-          </div>
-          <div class="node" data-node="2">
-            <span class="n-no">2</span>
-            <div class="n-title">卖点卡</div>
-            <div class="n-body fill"><div class="chips" id="nodeSp"></div></div>
-            <div class="n-cap">写入背景提示词</div>
-          </div>
-          <div class="node" data-node="3">
-            <span class="n-no">3</span>
-            <div class="n-title">叙事与光线</div>
-            <div class="n-body fill"><div class="kv" id="nodeScene"></div></div>
-            <div class="n-cap" id="nodeNarr">背景与光影层</div>
-          </div>
-          <div class="node out" data-node="4">
-            <span class="n-no zhu">4</span>
-            <div class="n-title">成套输出</div>
-            <div class="n-body center">
-              <div><div class="serif big" id="outCount">0</div><div class="muted">张 · 1 套图</div></div>
-            </div>
-            <div class="n-cap"><b>发样</b> → 生成 → 合成 → 校验</div>
-          </div>
+        <div class="nodes" id="nodes"></div>
+        <div class="board-tools">
+          <button class="bt" id="btnAddNode" title="添加参考节点">＋ 节点</button>
+          <button class="bt" id="btnFoldAll" title="折叠/展开全部节点">折叠</button>
+          <button class="bt" id="btnTidy" title="重新排列">整理</button>
         </div>
-        <div class="drag-tip">拖动卡片可自由编排 · 连线随动</div>
+        <div class="drag-tip">拖节点自由编排 · 右键删除 · 连线自动随动</div>
       </div>
 
       <div class="gallery-wrap" id="galleryWrap">
@@ -195,15 +142,23 @@
       </div>
 
       <section class="group">
+        <div class="g-head"><span class="g-title">叙事</span></div>
+        <div class="narr" id="narrBox"></div>
+      </section>
+
+      <section class="group">
         <div class="g-head"><span class="g-title">来样单摘要</span></div>
         <div class="kv">
           <div class="row"><span>主体</span><b id="sumSubject">—</b></div>
           <div class="row"><span>卖点</span><b id="sumPoints">—</b></div>
-          <div class="row"><span>叙事</span><b id="sumNarr">—</b></div>
-          <div class="row"><span>图位</span><b id="sumSlots">—</b></div>
+          <div class="row"><span>构图</span><b id="sumSlots">—</b></div>
+          <div class="row"><span>机位</span><b id="sumCamera">—</b></div>
+          <div class="row"><span>光位</span><b id="sumLight">—</b></div>
+          <div class="row"><span>背景</span><b id="sumBg">—</b></div>
+          <div class="row"><span>纹样</span><b id="sumMotif">—</b></div>
+          <div class="row"><span>画幅</span><b id="sumRatio">—</b></div>
           <div class="row"><span>后端</span><b id="provState">—</b></div>
         </div>
-        <div class="slot-preview" id="slotPreview"></div>
       </section>
 
       <section class="group audit">
@@ -216,7 +171,7 @@
       </section>
 
       <div class="cta">
-        <div class="lead">将生成 <b id="willGen">0</b> 张 · 单套约 60–90 秒</div>
+        <div class="lead">将生成 <b id="willGen">0</b> 张 · <span id="routeHint">有图走图生图</span></div>
         <button class="primary" id="btnOrder"><span class="spin"></span><span>发样</span></button>
         <div class="status" id="status">就绪</div>
       </div>
@@ -339,6 +294,25 @@
 </div>
 
 <div class="toast" id="toast"></div>
+
+<!-- 素材库选择器：点开一格，弹出整片卡片墙 -->
+<div class="picker" id="picker">
+  <div class="picker-box">
+    <header class="picker-head">
+      <div>
+        <b id="pickTitle">选择机位</b>
+        <small id="pickSub">点一张卡片即可套用</small>
+      </div>
+      <div class="picker-act">
+        <button class="mini" id="pickUpload">上传自己的</button>
+        <button class="picker-x" id="pickClose" aria-label="关闭">×</button>
+      </div>
+    </header>
+    <div class="picker-tabs" id="pickTabs"></div>
+    <div class="picker-grid" id="pickGrid"></div>
+  </div>
+</div>
+
 <script src="/web/app.js"></script>
 </body>
 </html>

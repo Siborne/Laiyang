@@ -2,7 +2,13 @@
 
 一件商品进去，一套能直接上架的电商图位出来。
 
-上传商品照、勾卖点，按图位输出 6–8 张成套商图。支持**像素锁定**、**图生图**、**文生图**三种模式；图位、机位、光位、母题纹样都是「预设图 + 可上传」的参考槽位，参考图会真正送进生图后端。
+上传商品照、勾卖点，按图位输出 6–8 张成套商图。**不需要手选模式**：有商品图或参考图就自动走图生图，一张图都没有才走文生图。
+
+素材按「库」组织，和 posewear 的姿势库 / 场景库同构：
+
+- **机位库**（8 种白模视角）、**光位库**（6 种布光）、**背景库**（16 组环境空镜）、**纹样库**（8 个岭南母题）——点一格弹出卡片墙选图，不靠文字描述。
+- **图位是构图，不是背景**：它决定商品放哪、占多大、文案安全区在哪；背景是可替换的环境层。
+- 工作台上的节点可折叠、可拖动、可增删，连线表示「这些参考一起送进生成」。
 
 ## 快速开始
 
@@ -21,15 +27,31 @@ python server.py
 $env:LAIYANG_PORT=8901; python server.py
 ```
 
-## 三种出图模式
+## 出图路由
 
-| 模式 | 做什么 | 适合 |
+模式由后端自动判定，前端不再提供三选一：
+
+| 条件 | 走什么 | 说明 |
 |---|---|---|
-| 像素锁定 `lock` | 只生成背景与光影，商品原像素贴回；`max_pixel_diff=0` | 参赛演示、要求 100% 保真 |
-| 图生图 `i2i` | 主体、图位模板、机位、光位、纹样作为参考图送进模型 | 真实商图、需要融合质感 |
-| 文生图 `t2i` | 纯文本生成 | 概念图、对照组 |
+| 有商品主体 / 上传的参考图 | 图生图 `i2i` | 主体、图位构图、机位、光位、背景、纹样按固定顺序送进模型 |
+| 一张图都没有 | 文生图 `t2i` | 纯提示词出图 |
+| mock 后端 | `lock` | 只生成背景再合成原像素，`max_pixel_diff=0`，用于离线演示 |
+| 单张重出时勾「像素锁定」 | `lock` | 修复手段：图生图把商品画歪了，用它拿回 100% 保真版本 |
 
-图生图按固定顺序送参考图：`商品主体 → 图位模板 → 机位 → 光位 → 纹样`。前端会显示每张图实际用了哪几张参考图。
+参考图顺序：`商品主体 → 图位构图 → 机位 → 光位 → 背景空镜 → 纹样`。前端会显示每张图实际用了哪几张参考图。
+
+## 素材库预设图
+
+预设图不是手绘示意图，而是用火山方舟 Seedream 生成的真实产品摄影参考图。重新生成：
+
+```bash
+cd laiyang
+python tools/gen_presets.py            # 只补缺失
+python tools/gen_presets.py --force    # 全部重出
+python tools/gen_presets.py --only bg camera
+```
+
+脚本从 `config.json` 的 `providers.ark` 读密钥，不写死在代码里。生成结果落到 `assets/presets/`，文件名与 `presets.py` 的兜底图一致，所以没有网络时仍能用兜底图启动。
 
 ## 接真实生图 API
 
@@ -50,6 +72,21 @@ $env:LAIYANG_PORT=8901; python server.py
 - 文生图：`POST {base_url}/images/generations`
 - 图生图：`POST {base_url}/images/edits`（multipart，多张参考图）
 
+**火山方舟 Seedream**（`ark`，默认已配好结构）
+
+```json
+{
+  "type": "ark",
+  "base_url": "https://ark.cn-beijing.volces.com/api/v3",
+  "api_key": "...",
+  "model": "doubao-seedream-5-0-flash-260915",
+  "response_format": "url"
+}
+```
+
+- 文生图与图生图共用 `POST {base_url}/images/generations`，带 `image` 字段即为图生图，支持 data URL 数组做多参考图。
+- 出图面积必须 ≥ 921600 像素，`750×1000` 会被拒；服务端会先放大到合规面积，再回缩到交付尺寸。
+
 **Gemini**（`gemini`）：`generateContent`，参考图以 `inlineData` 传入，最多 6 张。
 
 **ComfyUI**（`comfyui`）：导出 API 格式 workflow，用占位符 `{{PROMPT}}`、`{{NEGATIVE}}`、`{{IMAGE}}`、`{{REF_1}}…`。
@@ -64,8 +101,9 @@ laiyang/
   pipeline.py      场景库、抠像、合成、校验
   figures.py       图位、画幅、机位、光位、叙事
   presets.py       图位/机位/光位/纹样预设图生成
-  providers.py     多后端：mock / openai_compat / gemini / comfyui / template
+  providers.py     多后端：mock / ark / openai_compat / gemini / comfyui / template
   trust.py         诚信校验与卖点冲突
+  tools/           gen_presets.py：用 Seedream 批量生成素材库预设图
   web/             前端（index.html + app.js + style.css）
   assets/          subjects 主体、presets 预设、motifs 纹样
   tests/           unittest
@@ -80,6 +118,6 @@ python -m unittest discover -s tests -v
 
 ## 说明
 
-- `mock` 是离线演示，不调用真实模型；图生图模式下它只模拟构图，并在结果里标注 `mock`。
+- `mock` 是离线演示，不调用真实模型；它只做本地背景合成，并在结果里标注 `mock`。
 - 抠像默认走白底快通道，适合白底商品照。复杂背景需 `LAIYANG_REMBG=1`，首次会下载约 1GB 模型。
 - `config.json`、`out/`、`orders/` 已在 `.gitignore` 中，不会提交。

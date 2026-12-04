@@ -9,23 +9,33 @@ import re
 
 
 # 图位定义：key、中文名、比例、最小短边、用途
+# 图位是「构图」而不是「背景」：它规定商品占比、位置、文字安全区。
+# 背景是另一组可替换的空镜素材（见 pipeline.BACKGROUNDS）。
 SLOTS = {
     "hero": {"label": "主图", "ratio": "1:1", "min_edge": 1000,
-             "note": "浅底，商品占 75–85%，无文字无水印"},
+             "note": "浅底，商品占 75–85%，居中偏下，无文字无水印",
+             "layout": "居中偏下 · 占比 78%"},
     "selling": {"label": "卖点图", "ratio": "1:1", "min_edge": 1000,
-                "note": "三行卖点短句 + 安全区"},
+                "note": "商品偏左，右侧留三行卖点安全区",
+                "layout": "左三分 · 右侧文案区 40%"},
     "detail": {"label": "细节图", "ratio": "1:1", "min_edge": 1200,
-               "note": "微距，工艺可辨"},
+               "note": "微距，工艺可辨，浅景深",
+               "layout": "局部特写 · 满幅"},
     "scene_34": {"label": "场景图 3:4", "ratio": "3:4", "min_edge": 1200,
-                 "note": "使用情境，可作详情页首图"},
+                 "note": "使用情境，可作详情页首图",
+                 "layout": "竖幅 · 下方三分之一落位"},
     "scene_169": {"label": "场景图 16:9", "ratio": "16:9", "min_edge": 1280,
-                  "note": "横幅位 / 店铺头图"},
+                  "note": "横幅位 / 店铺头图",
+                  "layout": "横幅 · 右三分 · 左侧标题区"},
     "size": {"label": "尺寸对比", "ratio": "1:1", "min_edge": 1000,
-             "note": "参照物或标注"},
+             "note": "参照物或标注，商品在左",
+             "layout": "左三分 · 右侧标注位"},
     "gift": {"label": "礼盒图", "ratio": "1:1", "min_edge": 1000,
-             "note": "礼赠叙事"},
+             "note": "礼赠叙事，商品与礼盒同框",
+             "layout": "居中 · 礼盒右后虚化"},
     "long": {"label": "详情长图", "ratio": "750:N", "min_edge": 750,
-             "note": "多图拼接模板"},
+             "note": "多图拼接模板，商品在上部",
+             "layout": "竖向 · 上部落位 · 下方延展"},
 }
 
 DEFAULT_SLOTS = ["hero", "selling", "detail", "scene_34", "scene_169", "gift"]
@@ -35,6 +45,10 @@ RATIOS = {
     "3:4": (960, 1280),
     "16:9": (1280, 720),
 }
+
+# 生成模型的最小出图面积（火山方舟实测：<921600 像素会直接 400）。
+# 750×1000 的长图不满足，所以生图时先按此下限放大，最后再回缩到交付尺寸。
+MIN_GEN_AREA = 921600
 
 # 四种叙事滤镜 + 一个中性商拍基线。叙事只改背景/光线/道具语气，不改商品像素。
 NARRATIVES = {
@@ -77,6 +91,12 @@ CAMERAS = {
               "scale": 1.12, "base_y": -6},
     "flat": {"label": "平铺陈列", "suffix": "平铺陈列机位，商品与台面平行。",
              "scale": 0.94, "base_y": 12},
+    "back": {"label": "背面", "suffix": "背面机位，从商品后方拍摄，呈现背面轮廓与把手反面。",
+             "scale": 1.0, "base_y": 4},
+    "side": {"label": "正侧", "suffix": "正侧机位，从商品正侧面拍摄，呈剪影式侧视轮廓。",
+             "scale": 1.02, "base_y": 2},
+    "low": {"label": "低角仰拍", "suffix": "低角度仰拍机位，镜头低于商品，商品显得挺拔高大。",
+            "scale": 1.06, "base_y": 10},
 }
 
 LIGHTS = {
@@ -84,6 +104,8 @@ LIGHTS = {
     "rim": {"label": "侧逆光勾边", "suffix": "侧逆光勾出主体边缘，背景压暗，轮廓清晰。"},
     "studio": {"label": "棚拍柔光", "suffix": "均匀棚拍柔光，低对比，干净通透。"},
     "warm": {"label": "暖调暗场", "suffix": "暖调暗场，单侧烛光感光源，背景深色。"},
+    "backlit": {"label": "正逆光透射", "suffix": "正逆光从主体背后透射，边缘发亮，背景形成明亮光晕。"},
+    "toplight": {"label": "顶部硬光", "suffix": "正上方硬质顶光垂直落下，投影短而深，明暗分界明确。"},
 }
 
 # 每品类四个场景的语义：main 主场景、detail 细节、alt 横幅/陈列、gift 礼赠
@@ -126,20 +148,28 @@ def size_for(slot, ratio=None):
     return RATIOS.get(r, RATIOS["1:1"])
 
 
-def slot_prompt(slot, light="natural", extra="", narrative="standard", camera="front"):
-    """图位对应的构图要求，拼到场景 prompt 后面。"""
+def slot_prompt(slot, light="natural", extra="", narrative="standard", camera="front",
+                scene_suffix=True):
+    """图位对应的构图要求，拼到场景 prompt 后面。
+
+    scene_suffix=False 用于「用户已选背景」的情况：叙事只给气质词，不再重复
+    描述环境（否则会跟背景库打架，比如选了纯白影棚却出现旧地图与黄铜）。
+    """
     base = {
-        "hero": "电商主图构图，商品居中偏下，占画面 75–85%，浅色干净背景，四周留白，无文字无水印。",
+        "hero": "电商主图构图，商品居中偏下，占画面 75–85%，四周留白均匀，无文字无水印。",
         "selling": "电商卖点图构图，商品略偏左，右侧留出三行文字安全区，背景干净，无文字。",
-        "detail": "电商细节图构图，微距靠近商品，工艺纹理清晰，浅景深，无文字。",
+        "detail": "电商细节图构图，微距贴近商品局部：只拍釉面、纹样、口沿或工艺接缝，"
+                  "占满画面，浅景深虚化背景，不要拍完整商品，无文字。",
         "scene_34": "电商竖版场景图构图，商品置于真实使用情境中，3:4 竖幅，下部留白，无文字。",
         "scene_169": "电商横幅场景图构图，商品偏右，左侧留出标题区，16:9 横幅，无文字。",
-        "size": "电商尺寸对比图构图，商品正视，旁边留出参照物与标注位置，浅灰背景，无文字。",
+        "size": "电商尺寸对比图构图，商品正视完整呈现，旁边留出参照物与标注位置，浅灰背景，无文字。",
         "gift": "电商礼盒图构图，商品与礼盒、绸带同框，暖光，礼赠氛围，无文字。",
         "long": "电商详情长图首屏构图，商品与场景上下延展，750 宽，无文字。",
     }.get(slot, "")
     light_txt = LIGHTS.get(light, LIGHTS["natural"])["suffix"]
-    narrative_txt = NARRATIVES.get(narrative, NARRATIVES["standard"])["suffix"]
+    nar = NARRATIVES.get(narrative, NARRATIVES["standard"])
+    narrative_txt = nar["suffix"] if scene_suffix else "整体气质：%s，%s。" % (
+        nar["label"], nar["audience"])
     camera_txt = CAMERAS.get(camera, CAMERAS["front"])["suffix"]
     parts = [base, camera_txt, light_txt, narrative_txt]
     if extra:

@@ -117,36 +117,40 @@ def _read_ref(rel, role, label=""):
 
 
 def _ref_set(data, slot):
-    """组装本次出图的参考图：主体 → 图位模板 → 机位 → 光位 → 纹样 → 场景/用户上传。
+    """组装本次出图的参考图：主体 → 图位构图 → 机位 → 光位 → 背景 → 纹样 → 场景/补充。
 
     顺序固定，前端和提示词都用同一套编号，避免「传了但没用上」。
+    图位是构图，背景是环境空镜，两者分开：这是「姿势 vs 场景」的对应关系。
     """
     refs = []
     slot_refs = data.get("slot_refs") or {}
     camera_refs = data.get("camera_refs") or {}
     light_refs = data.get("light_refs") or {}
+    bg_refs = data.get("bg_refs") or {}
+    motif_refs = data.get("motif_refs") or {}
     camera = data.get("camera") or "front"
     light = data.get("light") or "natural"
-
-    def preset(kind, key):
-        fp = os.path.join(ROOT, "assets", "presets", "%s-%s.png" % (kind, key))
-        return os.path.relpath(fp, WORK).replace("\\", "/") if os.path.exists(fp) else ""
+    bg = data.get("bg") or ""
 
     if data.get("subject_path"):
         r = _read_ref(data["subject_path"], "subject", "商品主体")
         if r:
             refs.append(r)
-    r = _read_ref(slot_refs.get(slot) or preset("slot", slot), "slot", "图位模板")
+    r = _read_ref(slot_refs.get(slot) or _preset_rel("slot-" + slot), "slot", "图位构图")
     if r:
         refs.append(r)
-    r = _read_ref(camera_refs.get(camera) or preset("camera", camera), "camera", "机位参考")
+    r = _read_ref(camera_refs.get(camera) or _preset_rel("camera-" + camera), "camera", "机位参考")
     if r:
         refs.append(r)
-    r = _read_ref(light_refs.get(light) or preset("light", light), "light", "光位参考")
+    r = _read_ref(light_refs.get(light) or _preset_rel("light-" + light), "light", "光位参考")
     if r:
         refs.append(r)
-    if data.get("motif_path"):
-        r = _read_ref(data["motif_path"], "motif", "纹样母题")
+    r = _read_ref(bg_refs.get(bg) or (_preset_rel("bg-" + bg) if bg else ""), "background", "背景空镜")
+    if r:
+        refs.append(r)
+    motif_path = data.get("motif_path") or motif_refs.get(data.get("motif_name") or "")
+    if motif_path:
+        r = _read_ref(motif_path, "motif", "纹样母题")
         if r:
             refs.append(r)
     r = _read_ref(data.get("scene_ref"), "scene", "场景模板")
@@ -157,6 +161,91 @@ def _ref_set(data, slot):
         if r:
             refs.append(r)
     return refs
+
+
+def _bg_bytes(data):
+    """用户选了背景时，锁定模式直接用它当底图，不再让模型另生成一张。"""
+    bg = data.get("bg") or ""
+    if not bg:
+        return None
+    rel = (data.get("bg_refs") or {}).get(bg) or _preset_rel("bg-" + bg)
+    fp = _resolve(rel)
+    if fp and os.path.isfile(fp):
+        with open(fp, "rb") as f:
+            return f.read()
+    return None
+
+
+def _preset_rel(name):
+    fp = os.path.join(ROOT, "assets", "presets", name + ".png")
+    return os.path.relpath(fp, WORK).replace("\\", "/") if os.path.exists(fp) else ""
+
+
+def _library():
+    """素材库：与「发样单」解耦的可复用预设。
+
+    posewear 的结构是「姿势库 / 服装库 / 场景库」，这里对应成
+    「机位库 / 光位库 / 背景库 / 纹样库 / 构图库」。前端点进任意一格，
+    弹出一个卡片选择器，不再靠下拉框看文字。
+    """
+    groups = {}
+    cams = []
+    for key, cfg in figures.CAMERAS.items():
+        rel = _preset_rel("camera-" + key)
+        cams.append({"key": key, "label": cfg["label"], "rel": rel, "url": _url_for(_resolve(rel)) if rel else "",
+                     "suffix": cfg["suffix"]})
+    lights = []
+    for key, cfg in figures.LIGHTS.items():
+        rel = _preset_rel("light-" + key)
+        lights.append({"key": key, "label": cfg["label"], "rel": rel, "url": _url_for(_resolve(rel)) if rel else "",
+                       "suffix": cfg["suffix"]})
+    bgs = []
+    for key, cfg in pipeline.BACKGROUNDS.items():
+        rel = _preset_rel("bg-" + key)
+        bgs.append({"key": key, "label": cfg["label"], "group": cfg["group"], "rel": rel,
+                    "url": _url_for(_resolve(rel)) if rel else ""})
+    for g in sorted({b["group"] for b in bgs}):
+        groups[g] = [b["key"] for b in bgs if b["group"] == g]
+    slots = []
+    for key, cfg in figures.SLOTS.items():
+        rel = _preset_rel("slot-" + key)
+        slots.append({"key": key, "label": cfg["label"], "ratio": cfg["ratio"],
+                      "note": cfg["note"], "layout": cfg.get("layout", ""),
+                      "rel": rel, "url": _url_for(_resolve(rel)) if rel else ""})
+    motifs = []
+    for name in pipeline.MOTIFS:
+        rel = _preset_rel("motif-" + name.replace(" ", ""))
+        motifs.append({"key": name, "label": name, "rel": rel,
+                       "url": _url_for(_resolve(rel)) if rel else ""})
+    return {"cameras": cams, "lights": lights, "backgrounds": bgs,
+            "background_groups": groups, "slots": slots, "motifs": motifs}
+
+
+def _gen_size(size):
+    """生图尺寸：不足最小面积时按比例放大，出图后再回缩到交付尺寸。"""
+    w, h = size
+    if w * h >= figures.MIN_GEN_AREA:
+        return (w, h)
+    k = (figures.MIN_GEN_AREA / float(w * h)) ** 0.5
+    return (int(round(w * k / 8.0)) * 8, int(round(h * k / 8.0)) * 8)
+
+
+def _has_ref_image(data, slot):
+    """判断这次发样到底有没有「用户提供的图」。
+
+    有图 → 图生图；没有图 → 文生图。不再让用户手动选模式。
+    预设图不算用户输入：它们是构图/光位示意，属于提示的一部分。
+    """
+    if data.get("subject_path") or data.get("product_path"):
+        return True
+    if data.get("motif_path") or data.get("scene_ref"):
+        return True
+    if (data.get("slot_refs") or {}).get(slot):
+        return True
+    for key in ("camera_refs", "light_refs"):
+        if (data.get(key) or {}).get(data.get("camera") if key == "camera_refs" else data.get("light")):
+            return True
+    return bool(data.get("extra_refs"))
 
 
 def _save_order(record):
@@ -229,11 +318,12 @@ class Handler(BaseHTTPRequestHandler):
             payload["demo_product"] = os.path.relpath(DEMO_PRODUCT, WORK).replace("\\", "/") \
                 if os.path.exists(DEMO_PRODUCT) else None
             payload["slots"] = [{"key": k, "label": v["label"], "ratio": v["ratio"],
-                                 "note": v["note"],
+                                 "note": v["note"], "layout": v.get("layout", ""),
                                  "preset": payload.get("slot_presets", {}).get(k)}
                                 for k, v in figures.SLOTS.items()]
             payload["default_slots"] = figures.DEFAULT_SLOTS
             payload["ratios"] = list(figures.RATIOS.keys())
+            payload["library"] = _library()
             return self._send(200, payload)
         if u.path == "/api/orders":
             return self._send(200, {"items": _load_orders()})
@@ -345,15 +435,17 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(404, {"error": "no route"})
 
     # ---------- 出图 ----------
-    def _render_one(self, provider, slot, subj, data, category, light, size):
-        """生成一张图位。
+    def _render_one(self, provider, slot, subj, data, category, light, size, force_lock=False):
+        """生成一张图位。模式不再由用户手选，按「有没有图」自动判断。
 
-        mode=lock  : 生成背景 → 合成原像素 → 校验（保真优先，当前默认）
-        mode=t2i   : 纯文生图，不出图位模板/参考图，用于对照
-        mode=i2i   : 图生图，把主体/图位/机位/光位/纹样作为参考图送入 provider
-        mode=auto  : provider 支持图生图且存在参考图时走 i2i，否则 lock
+        自动规则：
+          - 有商品主体图或用户上传的参考图 → 图生图（i2i），把主体/图位/机位/光位/纹样
+            一起送进模型，让它按参考图生成整张场景；
+          - 一张图都没有 → 文生图（t2i），纯提示词出图。
 
-        无论哪种模式，都记录实际使用的参考图，前端能看到「传了哪几张」。
+        force_lock=True 时走「像素锁定」：只生成背景，再把原商品像素合成回去。
+        这不是给用户选的模式，而是重出时的修复手段——图生图把商品画歪了，
+        用它可以拿回 100% 保真的版本。mock 后端没有真实生成能力，一律走这条路。
         """
         scene = figures.slot_scene_key(category, slot) or "%s_daily" % category
         cfg = pipeline.SCENES.get(scene)
@@ -362,7 +454,20 @@ class Handler(BaseHTTPRequestHandler):
         sp = [s for s in (data.get("selling_points") or []) if s]
         narrative = data.get("narrative") or "standard"
         camera = data.get("camera") or "front"
-        prompt = cfg["prompt"] + figures.slot_prompt(slot, light, narrative=narrative, camera=camera)
+        if slot == "detail" and camera == "front":
+            # 细节图默认就该是微距；用户显式选了别的机位才覆盖。
+            camera = "macro"
+        bg_key = data.get("bg") or ""
+        bg_cfg = pipeline.BACKGROUNDS.get(bg_key) or {}
+        if bg_cfg:
+            # 用户选了背景：环境描述以背景库为准，场景只提供品类语义。
+            base = "电商商品摄影背景。%s" % bg_cfg["suffix"]
+            # 背景已经决定了机位与光位，这里只保留品类气质，不再叠加场景环境描述。
+            prompt = base + figures.slot_prompt(slot, light, narrative=narrative,
+                                                camera=camera, scene_suffix=False)
+        else:
+            base = cfg["prompt"]
+            prompt = base + figures.slot_prompt(slot, light, narrative=narrative, camera=camera)
         if sp:
             prompt += "卖点侧重：%s，画面需呼应这些卖点。" % "、".join(sp)
         motif_name = (data.get("motif_name") or "").strip()
@@ -374,49 +479,62 @@ class Handler(BaseHTTPRequestHandler):
 
         w, h = size
         refs = _ref_set(data, slot)
-        requested = (data.get("mode") or "lock").lower()
         caps = getattr(provider, "capabilities", ("text2img",))
-        if requested == "t2i":
-            mode, refs_used = "t2i", []
-        elif requested == "i2i":
-            mode, refs_used = "i2i", refs
-        elif requested == "lock":
-            mode, refs_used = "lock", refs
-        else:
-            mode = "i2i" if ("img2img" in caps and refs) else "lock"
-            refs_used = refs if mode == "i2i" else refs
+        is_mock = getattr(provider, "type", "") == "mock"
+        has_user_image = _has_ref_image(data, slot)
 
-        if mode == "lock":
-            gen_prompt = prompt + "\n只生成背景与光影，画面中不要出现商品本体。"
-            # 锁定模式只生成背景，不能把主体/光位图送进编辑接口：
-            # 编辑接口会重绘整张图，反而破坏「像素零生成」的承诺。
-            res = provider.generate(gen_prompt, "%dx%d" % (w, h), scene=scene,
-                                    ref_images=[], mode="text2img")
+        if force_lock or is_mock:
+            mode = "lock"
+        elif has_user_image and "img2img" in caps:
+            mode = "i2i"
+        elif has_user_image:
+            mode = "lock"
         else:
-            if mode == "i2i" and "img2img" not in caps:
-                raise RuntimeError("当前后端不支持图生图，请换用支持 img2img 的 provider，或切回像素锁定模式")
+            mode = "t2i"
+        refs_used = [] if mode == "t2i" else refs
+
+        gw, gh = _gen_size((w, h))
+        if mode == "lock":
+            if not subj:
+                raise RuntimeError("像素锁定需要商品主体资产，这次来样单没有主体")
+            picked_bg = _bg_bytes(data)
+            if picked_bg:
+                # 用户已经选了背景空镜：直接拿它当底图，不用再让模型生成。
+                res = {"bytes": picked_bg, "format": "png", "note": "preset-bg"}
+            else:
+                gen_prompt = prompt + "\n只生成背景与光影，画面中不要出现商品本体。"
+                # 锁定模式只生成背景，不能把主体/光位图送进编辑接口：
+                # 编辑接口会重绘整张图，反而破坏「像素零生成」的承诺。
+                res = provider.generate(gen_prompt, "%dx%d" % (gw, gh), scene=scene,
+                                        ref_images=[], mode="text2img")
+        else:
             gen_prompt = prompt + (
-                "\n参考图顺序：1 商品主体（必须保持结构、纹样、颜色、Logo 不变），"
-                "2 图位构图，3 机位，4 光位，5 纹样母题。"
-                "只重绘背景、光影与道具；商品本体必须与参考图 1 一致。"
+                "\n参考图按顺序给出：1 商品主体，2 图位构图，3 机位，4 光位，5 背景空镜，6 纹样母题。"
+                "商品本体必须与参考图 1 完全一致：器型、比例、纹样、颜色、Logo、文字都不能改；"
+                "只允许替换背景、光影、道具与台面。图位参考只决定商品在画面中的位置与占比，"
+                "机位参考决定拍摄角度，光位参考决定光源方向，背景空镜提供环境与台面，"
+                "纹样母题只作为背景纹理出现，不要盖住商品。"
+                "背景保持简洁，不要出现商品的重影、倒影分身或第二个商品。"
                 if mode == "i2i" else "")
-            res = provider.generate(gen_prompt, "%dx%d" % (w, h), scene=scene,
+            gen_prompt += "\n画面中不要出现任何文字、水印、箭头、标注或拼图分格。"
+            res = provider.generate(gen_prompt, "%dx%d" % (gw, gh), scene=scene,
                                     ref_images=refs_used, mode="img2img" if mode == "i2i" else "text2img")
         bg = res.get("bytes") or _download(res.get("url"))
         bg = _raw_bytes(_fit_canvas(bg, (w, h)))
         ref_meta = [{"role": r["role"], "label": r["label"], "path": r.get("path", "")} for r in refs_used]
 
-        # mock 不能真的图生图：为避免演示出现「空背景」，仍把主体合成回去，
-        # 但保留 mode=i2i 并标注 mock，绝不冒充真实模型输出。
-        is_mock = getattr(provider, "type", "") == "mock"
-        if mode in ("i2i", "t2i") and not is_mock:
+        if mode in ("i2i", "t2i"):
             img = Image.open(io.BytesIO(bg)).convert("RGB")
             buf = io.BytesIO()
             img.save(buf, "PNG")
             out_png = buf.getvalue()
             place = {"mode": mode, "x": 0, "y": 0, "w": w, "h": h,
                      "scene": scene, "base_png": None, "refs": ref_meta}
-            v = pipeline.verify_generated(out_png, subj)
+            v = pipeline.verify_generated(out_png, subj) if subj else {
+                "max_pixel_diff": None, "exact_match_ratio": None, "subject_core_px": 0,
+                "border_mismatch_ratio": None, "iou": None, "iou_reliable": False,
+                "color_similarity": None, "verdict": "需复核",
+                "note": "文生图结果没有商品原像素可比对，需人工核对。"}
         else:
             motif_bytes = None
             motif_path = _resolve(data.get("motif_path"))
@@ -437,9 +555,8 @@ class Handler(BaseHTTPRequestHandler):
             place["mode"] = "lock"
             place["refs"] = ref_meta
             v = pipeline.verify(out_png, subj, place)
-            if is_mock and mode in ("i2i", "t2i"):
-                v["note"] = "mock 仅模拟图生图构图，未调用真实模型。"
-                v["mode"] = mode
+            if is_mock:
+                v["note"] = "mock 只做本地背景合成，未调用真实生成模型。"
         v["mode"] = mode
         v["refs"] = ref_meta
         return out_png, place, v, res.get("note", provider.name), scene
@@ -447,10 +564,12 @@ class Handler(BaseHTTPRequestHandler):
     def _handle_order(self, data):
         product = _resolve(data.get("subject_path") or data.get("product_path")) or (
             DEMO_PRODUCT if os.path.exists(DEMO_PRODUCT) else None)
-        if not product or not os.path.exists(product):
+        if (not product or not os.path.exists(product)) and not data.get("allow_no_subject"):
             return self._send(400, {"error": "主体资产不存在，请先上传商品照或选择主体库素材"})
-        with open(product, "rb") as f:
-            subj = f.read()
+        subj = b""
+        if product and os.path.exists(product):
+            with open(product, "rb") as f:
+                subj = f.read()
         try:
             provider = prov_mod.get_provider(data.get("provider"))
         except Exception as e:
@@ -461,9 +580,9 @@ class Handler(BaseHTTPRequestHandler):
         narrative = data.get("narrative") or "standard"
         narrative_label = (figures.NARRATIVES.get(narrative) or {}).get("label", narrative)
         camera = data.get("camera") or "front"
-        mode = (data.get("mode") or "lock").lower()
         ratio = data.get("ratio")
         slots = data.get("slots") or figures.DEFAULT_SLOTS
+        bg = data.get("bg") or ""
         allowed = next((c["points"] for c in pipeline.CATEGORIES if c["key"] == category), [])
         audit = trust.audit(category, data.get("selling_points") or [], slots,
                             data.get("motif_name") or "", data.get("user_prompt") or "",
@@ -509,14 +628,16 @@ class Handler(BaseHTTPRequestHandler):
             "sku": sku, "narrative": narrative_slug, "category": category,
             "narrative_label": narrative_label,
             "camera": camera,
-            "mode": mode,
             "light": light, "ratio": ratio or "1:1",
-            "subject_path": os.path.relpath(product, WORK).replace("\\", "/"),
+            "bg": bg,
+            "subject_path": os.path.relpath(product, WORK).replace("\\", "/") if product else "",
             "motif_name": data.get("motif_name") or "",
             "motif_path": data.get("motif_path") or "",
             "slot_refs": data.get("slot_refs") or {},
             "camera_refs": data.get("camera_refs") or {},
             "light_refs": data.get("light_refs") or {},
+            "bg_refs": data.get("bg_refs") or {},
+            "motif_refs": data.get("motif_refs") or {},
             "scene_ref": data.get("scene_ref") or "",
             "extra_refs": data.get("extra_refs") or [],
             "selling_points": data.get("selling_points") or [],
@@ -527,7 +648,7 @@ class Handler(BaseHTTPRequestHandler):
         _save_order(record)
         return self._send(200, {"ok": bool(items), "id": order_id,
                                 "items": items, "errors": errs, "audit": audit,
-                                "mode": mode, "record": record})
+                                "record": record})
 
     def _handle_regenerate(self, data):
         order_id = data.get("id")
@@ -540,10 +661,15 @@ class Handler(BaseHTTPRequestHandler):
         with open(fp, encoding="utf-8") as f:
             record = json.load(f)
         product = _resolve(record.get("subject_path"))
-        if not product:
+        lock = bool(data.get("lock"))
+        if not product and not data.get("allow_no_subject"):
             return self._send(400, {"error": "原主体资产已不存在"})
-        with open(product, "rb") as f:
-            subj = f.read()
+        if lock and not product:
+            return self._send(400, {"error": "像素锁定需要原主体资产，该来样单没有保存主体"})
+        subj = b""
+        if product:
+            with open(product, "rb") as f:
+                subj = f.read()
         try:
             provider = prov_mod.get_provider(data.get("provider"))
         except Exception as e:
@@ -552,7 +678,7 @@ class Handler(BaseHTTPRequestHandler):
             size = figures.size_for(slot, record.get("ratio"))
             out_png, place, v, note, scene = self._render_one(
                 provider, slot, subj, record, record.get("category") or "ceramic",
-                record.get("light") or "natural", size)
+                record.get("light") or "natural", size, force_lock=lock)
         except Exception as e:
             return self._send(500, {"error": str(e)})
         old = next((it for it in record.get("items", []) if it.get("slot") == slot), None)

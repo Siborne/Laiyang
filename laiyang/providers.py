@@ -7,6 +7,7 @@
    前端据此决定能不能上传参考图，而不是假设所有后端都一样。
 2. 只实现公开通用协议，不硬编码任何厂商私有端点：
    - openai_compat : POST {base_url}/images/generations，支持 images/edits 多参考图
+   - ark            : 火山方舟 Seedream，POST {base_url}/images/generations，image 支持 data URL 数组
    - gemini         : Gemini generateContent，支持 inlineData 多图
    - comfyui        : ComfyUI /prompt，支持 {{PROMPT}}、{{IMAGE}}、{{REF_1..n}}
    - template       : 自定义 HTTP，支持 {prompt} {size} {ref_images}
@@ -33,6 +34,16 @@ DEFAULT_CONFIG = {
     "providers": {
         "mock": {"type": "mock", "label": "离线演示（本地预设）",
                  "bg_dir": "../.image_gen/laiyang-teacup"},
+        "ark": {
+            "type": "ark",
+            "label": "火山方舟 Seedream（文生图 / 图生图）",
+            "base_url": "https://ark.cn-beijing.volces.com/api/v3",
+            "api_key": "",
+            "model": "doubao-seedream-5-0-flash-260915",
+            "response_format": "url",
+            "watermark": False,
+            "timeout": 300,
+        },
         "gateway": {
             "type": "openai_compat",
             "label": "OpenAI 兼容网关",
@@ -265,6 +276,81 @@ class OpenAICompatProvider(Provider):
             raise ProviderError("请求失败：%s" % e)
 
 
+class ArkProvider(Provider):
+    """火山方舟 Seedream 图像接口。
+
+    文生图与图生图共用一个端点：带 `image` 字段就是图生图，不带就是文生图。
+    `image` 可以是单张 data URL，也可以是 data URL 数组（多参考图）。
+
+    尺寸规则（实测）：必须写成 `WxH`，且总像素 ≥ 921600；`1K`/`2K` 也接受。
+    调用方传进来的尺寸由 server 侧先放大到合规面积，再回缩到交付尺寸。
+    """
+
+    type = "ark"
+    capabilities = ("text2img", "img2img", "edit")
+    MIN_AREA = 921600
+
+    def ready(self):
+        return bool(self.cfg.get("api_key") and self.cfg.get("model"))
+
+    def generate(self, prompt, size="1024x1024", ref_images=None, scene=None,
+                 mode="auto", negative=""):
+        base = (self.cfg.get("base_url") or "https://ark.cn-beijing.volces.com/api/v3").rstrip("/")
+        key = self.cfg.get("api_key") or ""
+        model = self.cfg.get("model") or ""
+        if not key or not model:
+            raise ProviderError("ark 需要 api_key / model")
+        refs = [r for r in (ref_images or []) if r.get("bytes")]
+        body = {
+            "model": model,
+            "prompt": prompt,
+            "response_format": self.cfg.get("response_format") or "url",
+            "size": self._size(size),
+            "watermark": bool(self.cfg.get("watermark", False)),
+        }
+        if negative:
+            body["negative_prompt"] = negative
+        if refs:
+            body["image"] = ["data:%s;base64,%s" % (
+                r.get("mime") or "image/png",
+                base64.b64encode(r["bytes"]).decode("ascii")) for r in refs[:10]]
+        req = urllib.request.Request(base + "/images/generations",
+                                     data=json.dumps(body).encode("utf-8"),
+                                     headers={"Content-Type": "application/json",
+                                              "Authorization": "Bearer " + key},
+                                     method="POST")
+        payload = self._call(req, int(self.cfg.get("timeout", 300)))
+        item = (payload.get("data") or [{}])[0]
+        tag = "ark:" + ("i2i" if refs else "t2i")
+        if item.get("b64_json"):
+            return {"bytes": base64.b64decode(item["b64_json"]), "format": "png", "note": tag}
+        if item.get("url"):
+            return {"url": item["url"], "format": "jpeg", "note": tag}
+        if item.get("error"):
+            raise ProviderError("ark 返回错误：%s" % str(item["error"])[:300])
+        raise ProviderError("ark 响应里没有图片：%s" % str(payload)[:300])
+
+    def _size(self, size):
+        """把 `WxH` 放大到合规面积；`1K`/`2K` 原样透传。"""
+        try:
+            w, h = [int(x) for x in str(size).lower().split("x")]
+        except Exception:
+            return size
+        if w * h >= self.MIN_AREA:
+            return "%dx%d" % (w, h)
+        k = (self.MIN_AREA / float(w * h)) ** 0.5
+        return "%dx%d" % (int(round(w * k / 8.0)) * 8, int(round(h * k / 8.0)) * 8)
+
+    def _call(self, req, timeout):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            raise ProviderError("HTTP %s: %s" % (e.code, e.read()[:500].decode("utf-8", "ignore")))
+        except Exception as e:
+            raise ProviderError("请求失败：%s" % e)
+
+
 class GeminiProvider(Provider):
     """Gemini 图像生成 / 多参考图编辑：POST {base_url}/models/{model}:generateContent
 
@@ -413,6 +499,7 @@ class TemplateProvider(Provider):
 
 REGISTRY = {
     "mock": MockProvider,
+    "ark": ArkProvider,
     "openai_compat": OpenAICompatProvider,
     "gemini": GeminiProvider,
     "comfyui": ComfyUIProvider,

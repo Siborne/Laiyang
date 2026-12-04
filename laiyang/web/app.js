@@ -31,11 +31,13 @@ const S = {
   userPrompt: '',
   light: 'natural',
   camera: 'front',
+  bg: 'studio-white',
   ratio: '1:1',
-  mode: 'lock',
   slotRefs: {},
   cameraRefs: {},
   lightRefs: {},
+  bgRefs: {},
+  motifRefs: {},
   narrative: 'standard',
   provider: '',
   sku: 'LAIYANG-001',
@@ -43,6 +45,9 @@ const S = {
   orders: [],
   busy: false,
   shelf: false,
+  nodes: [],
+  folded: new Set(),
+  pickKind: '',
 };
 
 const CAT_ICON = { ceramic: '瓷', apparel: '衣', tea: '茶', craft: '文', produce: '果' };
@@ -147,7 +152,6 @@ function renderSubject() {
   $('#subjectMeta').textContent = subj ? (subj.alpha ? '透明通道已锁定 · 原始像素' : '无透明通道 · 不能发样') : '请上传商品照';
   $('#thumb').src = subj ? imgUrl(subj.rel) : '';
   $('#thumb').classList.toggle('empty', !subj);
-  $('#nodeThumb').src = subj ? imgUrl(subj.rel) : '';
   $('#subjectSize').textContent = subj ? subj.size[0] + '×' + subj.size[1] : '—';
   const box = $('#subjectLib');
   box.innerHTML = (c?.subjects || []).map(s =>
@@ -201,34 +205,12 @@ function renderSlots() {
     auditSoon();
   });
   $('#slotCount').textContent = S.slots.size;
-  const picked = slots.filter(s => S.slots.has(s.key));
-  $('#slotPreview').innerHTML = picked.map((s, i) =>
-    `<div class="pv-row"><span>${String(i + 1).padStart(2, '0')}</span>${esc(s.label)}<b>${esc(s.ratio)}</b></div>`
-  ).join('') || '<div class="pv-empty">至少勾选 1 个图位</div>';
-  renderSlotRef();
+  renderNodes();
 }
 
 function activeSlot() {
   const first = (S.state.slots || []).find(s => S.slots.has(s.key));
   return S.activeSlot && S.slots.has(S.activeSlot) ? S.activeSlot : (first ? first.key : null);
-}
-
-function renderSlotRef() {
-  const key = activeSlot();
-  if (!key) {
-    $('#slotRefThumb').className = 'ref-thumb empty';
-    $('#slotRefThumb').textContent = '先勾选图位';
-    return;
-  }
-  const slot = (S.state.slots || []).find(s => s.key === key);
-  const rel = S.slotRefs[key] || slot?.preset;
-  $('#slotRefThumb').className = 'ref-thumb';
-  $('#slotRefThumb').innerHTML = rel
-    ? `<img src="${imgUrl(rel)}" alt="${esc(slot?.label || '')}模板">`
-    : '无模板';
-  $('#slotRefHint').textContent = S.slotRefs[key]
-    ? `已上传自定义模板：${key}`
-    : '预设只是构图示意；图生图时会作为第 2 张参考图送入模型。';
 }
 
 /* ---------------- 叙事 / 机位 / 光位 ---------------- */
@@ -241,100 +223,270 @@ function renderNarratives() {
     S.narrative = b.dataset.k;
     renderNarratives();
     paintSummary();
+    renderNodes();
   });
 }
 
 function renderSelects() {
-  $('#camera').innerHTML = (S.state.cameras || []).map(c =>
-    `<option value="${c.key}" ${c.key === S.camera ? 'selected' : ''}>${esc(c.label)}</option>`).join('');
-  $('#light').innerHTML = (S.state.lights || []).map(l =>
-    `<option value="${l.key}" ${l.key === S.light ? 'selected' : ''}>${esc(l.label)}</option>`).join('');
   $('#ratio').innerHTML = (S.state.ratios || ['1:1']).map(r =>
     `<option value="${r}" ${r === S.ratio ? 'selected' : ''}>${r}${r === '1:1' ? ' 方图' : r === '3:4' ? ' 竖版' : ' 横版'}</option>`).join('');
-  $('#camera').onchange = e => { S.camera = e.target.value; renderRefThumbs(); paintSummary(); };
-  $('#light').onchange = e => { S.light = e.target.value; renderRefThumbs(); paintSummary(); };
   $('#ratio').onchange = e => { S.ratio = e.target.value; paintSummary(); };
-  renderMode();
-  renderRefThumbs();
+  renderLibSlots();
 }
 
-function renderMode() {
-  const modes = S.state.modes || [];
-  $('#modeBox').innerHTML = modes.map(m =>
-    `<button class="mode" data-m="${m.key}" aria-pressed="${S.mode === m.key}" title="${esc(m.note)}">${esc(m.label)}</button>`).join('');
-  $$('#modeBox .mode').forEach(b => b.onclick = () => {
-    S.mode = b.dataset.m;
-    renderMode();
-    $('#modePill').textContent = (modes.find(m => m.key === S.mode) || {}).label || '';
-    toast((modes.find(m => m.key === S.mode) || {}).note || '');
+/* ---------------- 素材库 ---------------- */
+const lib = () => S.state?.library || { cameras: [], lights: [], backgrounds: [], slots: [], motifs: [] };
+const findIn = (arr, key) => (arr || []).find(x => x.key === key) || {};
+
+function libSlots() {
+  const L = lib();
+  return [
+    { kind: 'camera', label: '机位', key: S.camera, item: findIn(L.cameras, S.camera),
+      custom: S.cameraRefs[S.camera], note: '决定拍摄角度' },
+    { kind: 'light', label: '光位', key: S.light, item: findIn(L.lights, S.light),
+      custom: S.lightRefs[S.light], note: '决定光源方向' },
+    { kind: 'bg', label: '背景', key: S.bg, item: findIn(L.backgrounds, S.bg),
+      custom: S.bgRefs[S.bg], note: '决定环境与台面' },
+    { kind: 'motif', label: '纹样', key: S.motif, item: findIn(L.motifs, S.motif),
+      custom: S.motifPath, note: '只叠背景层' },
+  ];
+}
+
+function renderLibSlots() {
+  $('#libSlots').innerHTML = libSlots().map(s => {
+    const rel = s.custom || s.item.rel;
+    const name = s.key ? (s.item.label || s.key) : '未选择';
+    return `<button class="lib-slot" data-kind="${s.kind}" aria-pressed="${!!s.key}">
+      <span class="ls-img">${rel ? `<img src="${imgUrl(rel)}" alt="${esc(name)}">` : '<i>＋</i>'}</span>
+      <span class="ls-tx"><b>${esc(s.label)}</b><small>${esc(name)}</small></span>
+      <span class="ls-arrow">›</span>
+    </button>`;
+  }).join('');
+  $$('#libSlots .lib-slot').forEach(b => b.onclick = () => openPicker(b.dataset.kind));
+}
+
+const PICK_META = {
+  camera: { title: '选择机位', sub: '姿势库的对应物：决定从哪个角度拍商品' },
+  light: { title: '选择光位', sub: '决定主光方向、软硬与背景明暗' },
+  bg: { title: '选择背景', sub: '环境空镜，可替换，不影响商品像素' },
+  motif: { title: '选择纹样', sub: '文化母题，只作为背景纹理出现' },
+  slot: { title: '选择构图', sub: '决定商品在画面中的位置与占比' },
+};
+
+function openPicker(kind) {
+  S.pickKind = kind;
+  const meta = PICK_META[kind] || { title: '选择', sub: '' };
+  $('#pickTitle').textContent = meta.title;
+  $('#pickSub').textContent = meta.sub;
+  const L = lib();
+  const tabs = kind === 'bg'
+    ? ['全部', ...Object.keys(L.background_groups || {})]
+    : [];
+  S.pickTab = '全部';
+  $('#pickTabs').innerHTML = tabs.map(t =>
+    `<button data-tab="${esc(t)}" aria-pressed="${t === '全部'}">${esc(t)}</button>`).join('');
+  $$('#pickTabs button').forEach(b => b.onclick = () => {
+    S.pickTab = b.dataset.tab;
+    $$('#pickTabs button').forEach(x => x.setAttribute('aria-pressed', x === b));
+    paintPicker();
   });
-  $('#modePill').textContent = (modes.find(m => m.key === S.mode) || {}).label || '像素锁定';
+  $('#pickUpload').style.display = (kind === 'motif' || kind === 'slot') ? 'none' : '';
+  paintPicker();
+  $('#picker').classList.add('on');
 }
 
-function renderRefThumbs() {
-  const cam = (S.state.cameras || []).find(c => c.key === S.camera) || {};
-  const light = (S.state.lights || []).find(l => l.key === S.light) || {};
-  const camRel = S.cameraRefs[S.camera] || cam.preset;
-  const lightRel = S.lightRefs[S.light] || light.preset;
-  $('#cameraRefThumb').innerHTML = camRel ? `<img src="${imgUrl(camRel)}" alt="机位参考">` : '';
-  $('#lightRefThumb').innerHTML = lightRel ? `<img src="${imgUrl(lightRel)}" alt="光位参考">` : '';
+function paintPicker() {
+  const kind = S.pickKind;
+  const L = lib();
+  let items = [];
+  if (kind === 'camera') items = L.cameras;
+  else if (kind === 'light') items = L.lights;
+  else if (kind === 'motif') items = L.motifs;
+  else if (kind === 'slot') items = L.slots;
+  else if (kind === 'bg') {
+    items = (L.backgrounds || []).filter(b => S.pickTab === '全部' || b.group === S.pickTab);
+  }
+  const cur = kind === 'camera' ? S.camera : kind === 'light' ? S.light
+    : kind === 'bg' ? S.bg : kind === 'motif' ? S.motif : activeSlot();
+  $('#pickGrid').innerHTML = items.map(it => {
+    const on = it.key === cur;
+    return `<button class="pick-card ${on ? 'on' : ''}" data-k="${esc(it.key)}">
+      <span class="pc-img">${it.url ? `<img src="${it.url}" alt="${esc(it.label)}" loading="lazy">` : '<i>无图</i>'}</span>
+      <span class="pc-tx"><b>${esc(it.label)}</b>
+        <small>${esc(it.layout || it.group || (kind === 'camera' ? '机位预设' : kind === 'light' ? '光位预设' : ''))}</small></span>
+      ${on ? '<span class="pc-on">✓</span>' : ''}
+    </button>`;
+  }).join('') || '<div class="pv-empty">这一类还没有预设图</div>';
+  $$('#pickGrid .pick-card').forEach(b => b.onclick = () => {
+    const k = b.dataset.k;
+    if (kind === 'camera') { S.camera = k; delete S.cameraRefs[k]; }
+    else if (kind === 'light') { S.light = k; delete S.lightRefs[k]; }
+    else if (kind === 'bg') { S.bg = k; delete S.bgRefs[k]; }
+    else if (kind === 'motif') { S.motif = k; S.motifPath = ''; }
+    else if (kind === 'slot') { S.activeSlot = k; if (!S.slots.has(k)) S.slots.add(k); }
+    closePicker();
+    renderSlots(); renderLibSlots(); paintSummary(); renderNodes(); auditSoon();
+  });
 }
+
+function closePicker() { $('#picker').classList.remove('on'); }
 
 /* ---------------- 纹样 ---------------- */
 function renderMotifs() {
-  $('#motifChips').innerHTML = (S.state.motifs || []).map(m =>
-    `<button class="chip sm" data-m="${esc(m)}" aria-pressed="${S.motif === m}">${esc(m)}</button>`).join('');
-  $$('#motifChips .chip').forEach(b => b.onclick = () => {
-    S.motif = S.motif === b.dataset.m ? '' : b.dataset.m;
-    if (S.motif) { S.motifPath = ''; $('#motifThumb').classList.remove('on'); }
-    S.motifPreset = S.motif ? ((S.state.motif_presets || []).find(p => p.key === S.motif) || {}).rel : '';
-    if (S.motifPreset) {
-      $('#motifThumb').src = imgUrl(S.motifPreset);
-      $('#motifThumb').classList.add('on');
-    }
-    renderMotifs();
-    paintSummary();
-    auditSoon();
+  renderLibSlots();
+  renderNodes();
+}
+
+/* ---------------- 节点画布 ---------------- */
+// 每个节点是一个「参考来源」。连线表示「这些参考一起送进生成」。
+// 节点可折叠、可拖动、可删除；删掉的参考不会再进 prompt。
+const NODE_DEF = {
+  subject: { title: '商品主体', accent: false },
+  points: { title: '卖点卡', accent: false },
+  slot: { title: '构图图位', accent: false },
+  camera: { title: '机位', accent: false },
+  light: { title: '光位', accent: false },
+  bg: { title: '背景', accent: false },
+  motif: { title: '纹样', accent: false },
+  narrative: { title: '叙事', accent: false },
+  output: { title: '成套输出', accent: true },
+};
+
+function defaultNodes() {
+  return [
+    { id: 'n-subject', kind: 'subject', x: 0.02, y: 0.03 },
+    { id: 'n-points', kind: 'points', x: 0.28, y: 0.03 },
+    { id: 'n-slot', kind: 'slot', x: 0.54, y: 0.03 },
+    { id: 'n-camera', kind: 'camera', x: 0.02, y: 0.38 },
+    { id: 'n-light', kind: 'light', x: 0.28, y: 0.38 },
+    { id: 'n-bg', kind: 'bg', x: 0.54, y: 0.38 },
+    { id: 'n-motif', kind: 'motif', x: 0.02, y: 0.70 },
+    { id: 'n-narr', kind: 'narrative', x: 0.28, y: 0.70 },
+    { id: 'n-out', kind: 'output', x: 0.54, y: 0.70 },
+  ];
+}
+
+function ensureNodes() {
+  if (!S.nodes.length) S.nodes = defaultNodes();
+}
+
+function nodeBody(n) {
+  if (n.kind === 'subject') {
+    const subj = curSubject();
+    return `<div class="n-img">${subj ? `<img src="${imgUrl(subj.rel)}" alt="商品主体">` : '<i>未选择</i>'}</div>
+      <div class="n-cap">${subj ? esc(subj.label) : '请上传商品照'}</div>`;
+  }
+  if (n.kind === 'points') {
+    return `<div class="n-chips">${S.sp.size
+      ? [...S.sp].map(t => `<span class="chip sm on">${esc(t)}</span>`).join('')
+      : '<span class="muted">尚未选择卖点</span>'}</div>
+      <div class="n-cap">${S.sp.size} 个卖点 · 写入提示词</div>`;
+  }
+  if (n.kind === 'slot') {
+    const picked = (S.state.slots || []).filter(s => S.slots.has(s.key));
+    return `<div class="n-chips">${picked.length
+      ? picked.map(s => `<span class="node-slot">${esc(s.label)}<i>${esc(s.ratio)}</i></span>`).join('')
+      : '<span class="muted">尚未选择图位</span>'}</div>
+      <div class="n-cap">${picked.length ? picked.length + ' 个图位 · 按序出图' : '点左侧图位勾选'}</div>`;
+  }
+  if (n.kind === 'camera' || n.kind === 'light' || n.kind === 'bg') {
+    const L = lib();
+    const map = { camera: L.cameras, light: L.lights, bg: L.backgrounds };
+    const keyMap = { camera: S.camera, light: S.light, bg: S.bg };
+    const custom = { camera: S.cameraRefs, light: S.lightRefs, bg: S.bgRefs };
+    const it = findIn(map[n.kind], keyMap[n.kind]);
+    const rel = custom[n.kind][keyMap[n.kind]] || it.rel;
+    return `<div class="n-img">${rel ? `<img src="${imgUrl(rel)}" alt="${esc(it.label || '')}">` : '<i>未选择</i>'}</div>
+      <div class="n-cap">${esc(it.label || '未选择')}</div>`;
+  }
+  if (n.kind === 'motif') {
+    const it = findIn(lib().motifs, S.motif);
+    const rel = S.motifPath || it.rel;
+    return `<div class="n-img">${rel ? `<img src="${imgUrl(rel)}" alt="${esc(S.motif)}">` : '<i>未选择</i>'}</div>
+      <div class="n-cap">${S.motif ? esc(S.motif) : '不叠纹样'}</div>`;
+  }
+  if (n.kind === 'narrative') {
+    const nv = (S.state.narratives || []).find(x => x.key === S.narrative) || {};
+    return `<div class="n-big serif">${esc(nv.label || '—')}</div>
+      <div class="n-cap">${esc(nv.audience || '')}</div>`;
+  }
+  return `<div class="n-big serif">${S.slots.size}</div>
+    <div class="n-cap">张 · 1 套图</div>`;
+}
+
+function renderNodes() {
+  ensureNodes();
+  const box = $('#nodes');
+  // 百分比坐标在窄屏上会把右侧节点推出画布，渲染前按实际宽度夹一次。
+  const bw = box.clientWidth || 900, bh = box.clientHeight || 640;
+  box.innerHTML = S.nodes.map((n, i) => {
+    const def = NODE_DEF[n.kind] || { title: n.kind };
+    const folded = S.folded.has(n.id);
+    const removable = n.kind !== 'output';
+    const x = Math.max(0, Math.min(bw - (folded ? 180 : 226), n.x * bw));
+    const y = Math.max(0, Math.min(bh - 70, n.y * bh));
+    return `<div class="node ${n.kind === 'output' ? 'out' : ''} ${folded ? 'folded' : ''}"
+        data-id="${n.id}" data-kind="${n.kind}" style="left:${Math.round(x)}px;top:${Math.round(y)}px">
+      <div class="n-head">
+        <span class="n-no ${n.kind === 'output' ? 'zhu' : ''}">${i + 1}</span>
+        <span class="n-title">${esc(def.title)}</span>
+        <button class="n-fold" data-fold="${n.id}" title="${folded ? '展开' : '折叠'}">${folded ? '＋' : '－'}</button>
+        ${removable ? `<button class="n-del" data-del="${n.id}" title="删除节点">×</button>` : ''}
+      </div>
+      <div class="n-body">${folded ? '' : nodeBody(n)}</div>
+    </div>`;
+  }).join('');
+  $$('#nodes .n-fold').forEach(b => b.onclick = e => {
+    e.stopPropagation();
+    const id = b.dataset.fold;
+    S.folded.has(id) ? S.folded.delete(id) : S.folded.add(id);
+    renderNodes(); drawWires();
   });
-  $('#motifPresets').innerHTML = (S.state.motif_presets || []).map(p =>
-    `<button data-mp="${esc(p.key)}" aria-pressed="${S.motif === p.key}">
-       ${p.rel ? `<img src="${imgUrl(p.rel)}" alt="${esc(p.label)}">` : esc(p.label)}
-     </button>`).join('');
-  $$('#motifPresets button').forEach(b => b.onclick = () => {
-    const k = b.dataset.mp;
-    S.motif = S.motif === k ? '' : k;
-    S.motifPath = '';
-    S.motifPreset = S.motif ? ((S.state.motif_presets || []).find(p => p.key === k) || {}).rel : '';
-    if (S.motifPreset) {
-      $('#motifThumb').src = imgUrl(S.motifPreset);
-      $('#motifThumb').classList.add('on');
-    } else {
-      $('#motifThumb').classList.remove('on');
-    }
-    renderMotifs();
-    paintSummary();
-    auditSoon();
+  $$('#nodes .n-del').forEach(b => b.onclick = e => {
+    e.stopPropagation();
+    removeNode(b.dataset.del);
   });
+  $$('#nodes .node').forEach(el => {
+    el.oncontextmenu = e => { e.preventDefault(); removeNode(el.dataset.id); };
+  });
+  initDrag();
+  requestAnimationFrame(drawWires);
+}
+
+function removeNode(id) {
+  const n = S.nodes.find(x => x.id === id);
+  if (!n) return;
+  if (n.kind === 'output') return toast('输出节点不能删除', 'warn');
+  S.nodes = S.nodes.filter(x => x.id !== id);
+  renderNodes();
+  toast('已移除「' + (NODE_DEF[n.kind]?.title || n.kind) + '」节点，可用「＋ 节点」加回');
+}
+
+const ADDABLE = ['camera', 'light', 'bg', 'motif', 'narrative', 'points', 'slot'];
+function addNode() {
+  const used = new Set(S.nodes.map(n => n.kind));
+  const kind = ADDABLE.find(k => !used.has(k));
+  if (!kind) return toast('参考节点已齐，删掉一个才能再加', 'warn');
+  const id = 'n-' + kind + '-' + Math.random().toString(36).slice(2, 6);
+  S.nodes.push({ id, kind, x: 0.02 + (S.nodes.length % 3) * 0.24, y: 0.02 + Math.floor(S.nodes.length / 3) * 0.34 });
+  renderNodes();
+  toast('已添加「' + NODE_DEF[kind].title + '」节点');
 }
 
 /* ---------------- 汇总 ---------------- */
 function paintSummary() {
   const c = curCat();
-  $('#nodeSp').innerHTML = S.sp.size
-    ? [...S.sp].map(t => `<span class="chip sm on">${esc(t)}</span>`).join('')
-    : '<span class="muted">尚未选择卖点</span>';
-  $('#nodeScene').innerHTML = `
-    <div class="row"><span>叙事</span><b>${esc((S.state.narratives || []).find(n => n.key === S.narrative)?.label || '标准商拍')}</b></div>
-    <div class="row"><span>机位</span><b>${esc((S.state.cameras || []).find(n => n.key === S.camera)?.label || '正视')}</b></div>
-    <div class="row"><span>光位</span><b>${esc((S.state.lights || []).find(n => n.key === S.light)?.label || '自然侧光')}</b></div>
-    <div class="row"><span>画幅</span><b>${esc(S.ratio)}</b></div>`;
-  $('#outCount').textContent = S.slots.size;
   $('#willGen').textContent = S.slots.size;
   $('#sumSubject').textContent = curSubject()?.label || '未选择';
   $('#sumPoints').textContent = S.sp.size ? [...S.sp].join('、') : '未选';
-  $('#sumNarr').textContent = (S.state.narratives || []).find(n => n.key === S.narrative)?.label || '—';
-  $('#sumSlots').textContent = S.slots.size + ' 张';
-  $('#nodeNarr').textContent = c?.label || '';
+  $('#sumSlots').textContent = S.slots.size ? S.slots.size + ' 张' : '未选';
+  $('#sumCamera').textContent = findIn(lib().cameras, S.camera).label || '—';
+  $('#sumLight').textContent = findIn(lib().lights, S.light).label || '—';
+  $('#sumBg').textContent = findIn(lib().backgrounds, S.bg).label || '未选';
+  $('#sumMotif').textContent = S.motif || '不叠';
+  $('#sumRatio').textContent = S.ratio;
+  const hasImg = !!S.subject || !!S.motifPath || !!S.bgRefs[S.bg] || !!S.cameraRefs[S.camera] || !!S.lightRefs[S.light];
+  $('#routeHint').textContent = hasImg ? '有图 · 走图生图' : '无图 · 走文生图';
   drawWires();
 }
 
@@ -403,13 +555,15 @@ async function placeOrder() {
       narrative: S.narrative,
       sku: S.sku,
       motif_name: S.motif,
-      motif_path: S.motifPath || S.motifPreset || '',
+      motif_path: S.motifPath || '',
       user_prompt: S.userPrompt,
       provider: S.provider,
-      mode: S.mode,
+      bg: S.bg,
       slot_refs: S.slotRefs,
       camera_refs: S.cameraRefs,
       light_refs: S.lightRefs,
+      bg_refs: S.bgRefs,
+      motif_refs: S.motifRefs,
     }, 'POST');
     S.order = r;
     renderGallery(r);
@@ -604,16 +758,16 @@ function drawWires() {
   if (!svg || getComputedStyle(svg).display === 'none') return;
   const board = $('#board').getBoundingClientRect();
   const n = k => {
-    const el = document.querySelector(`.node[data-node="${k}"]`);
+    const el = document.querySelector(`.node[data-id="${k}"]`);
     if (!el) return null;
     const r = el.getBoundingClientRect();
     return { x: r.left - board.left, y: r.top - board.top, w: r.width, h: r.height };
   };
-  const d = n(4);
+  const d = n('n-out');
   if (!d) return;
   svg.setAttribute('viewBox', `0 0 ${board.width} ${board.height}`);
-  svg.innerHTML = [1, 2, 3].map(k => {
-    const p = n(k);
+  svg.innerHTML = S.nodes.filter(x => x.kind !== 'output').map(x => {
+    const p = n(x.id);
     if (!p) return '';
     const y1 = p.y + p.h / 2, y2 = d.y + d.h / 2;
     const x1 = p.x + p.w, x2 = d.x, mx = (x1 + x2) / 2;
@@ -644,33 +798,21 @@ function bind() {
   };
   on('#btnUploadAct', () => $('#fileInput').click());
   $('#fileInput').onchange = upload;
-  on('#btnMotifUp', () => $('#motifFile').click());
-  $('#motifFile').onchange = uploadMotif;
-  on('#btnMotifClear', () => {
-    S.motif = ''; S.motifPath = ''; S.motifPreset = '';
-    $('#motifThumb').classList.remove('on');
-    $('#motifThumb').src = '';
-    renderMotifs(); paintSummary();
-  });
   on('#spClear', () => { S.sp.clear(); renderPoints(); paintSummary(); auditSoon(); });
   on('#btnFocus', () => {
     document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.();
   });
-  on('#btnSlotRefUp', () => $('#slotRefFile').click());
-  $('#slotRefFile').onchange = async e => {
-    const f = e.target.files[0];
-    if (!f) return;
-    const key = activeSlot();
-    if (!key) return toast('先勾选一个图位', 'warn');
-    const r = await uploadRef(f, 'slot');
-    if (r) {
-      S.slotRefs[key] = r.rel;
-      renderSlotRef();
-      toast('已替换「' + ((S.state.slots || []).find(s => s.key === key) || {}).label + '」模板');
-    }
-  };
-  $$('[data-up]').forEach(b => b.onclick = () => {
-    const kind = b.dataset.up;
+  on('#btnAddNode', addNode);
+  on('#btnFoldAll', () => {
+    const all = S.nodes.every(n => S.folded.has(n.id));
+    S.nodes.forEach(n => all ? S.folded.delete(n.id) : S.folded.add(n.id));
+    renderNodes();
+  });
+  on('#btnTidy', () => { S.nodes = defaultNodes(); S.folded.clear(); renderNodes(); });
+  on('#pickClose', closePicker);
+  $('#picker').onclick = e => { if (e.target.id === 'picker') closePicker(); };
+  on('#pickUpload', () => {
+    const kind = S.pickKind;
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = 'image/*';
@@ -680,8 +822,10 @@ function bind() {
       const r = await uploadRef(f, kind);
       if (!r) return;
       if (kind === 'camera') S.cameraRefs[S.camera] = r.rel;
-      else S.lightRefs[S.light] = r.rel;
-      renderRefThumbs();
+      else if (kind === 'light') S.lightRefs[S.light] = r.rel;
+      else if (kind === 'bg') S.bgRefs[S.bg] = r.rel;
+      closePicker();
+      renderLibSlots(); renderNodes(); paintSummary();
       toast('已替换参考图');
     };
     input.click();
@@ -705,7 +849,6 @@ function bind() {
     if (s) { S.subject = s.rel; renderSubject(); }
   });
   window.addEventListener('resize', () => drawWires());
-  initDrag();
 }
 
 async function upload(e) {
@@ -721,9 +864,9 @@ async function upload(e) {
     const r = await api('/api/cutout', { image: b64 }, 'POST');
     S.subject = r.path;
     $('#thumb').src = r.url;
-    $('#nodeThumb').src = r.url;
     $('#subjectMeta').textContent = '透明通道已锁定 · ' + r.method;
     $('#cutHint').textContent = '抠像完成。商品本体不会进入生成模型。';
+    renderNodes(); paintSummary();
     toast('抠像完成：' + r.method);
   } catch (err) {
     $('#subjectMeta').textContent = '抠像失败';
@@ -740,8 +883,6 @@ async function uploadMotif(e) {
     const r = await api('/api/motif', { image: b64 }, 'POST');
     S.motifPath = r.path;
     S.motif = '自定义纹样';
-    $('#motifThumb').src = r.url;
-    $('#motifThumb').classList.add('on');
     renderMotifs();
     paintSummary();
     toast('纹样已上传，只叠背景层');
@@ -764,25 +905,6 @@ async function uploadRef(file, kind) {
   }
 }
 
-/* ---------------- 节点拖拽 ---------------- */
-function layoutNodes(reset) {
-  const box = $('#nodes');
-  if (!box) return;
-  const w = Math.max(box.clientWidth, 860);
-  const h = Math.max(box.clientHeight, 600);
-  const base = { 1: [0.03, 0.05], 2: [0.53, 0.03], 3: [0.03, 0.56], 4: [0.53, 0.56] };
-  Object.keys(base).forEach(k => {
-    const el = document.querySelector(`.node[data-node="${k}"]`);
-    if (!el) return;
-    if (!el.dataset.placed || reset) {
-      el.style.left = Math.round(w * base[k][0]) + 'px';
-      el.style.top = Math.round(h * base[k][1]) + 'px';
-      el.dataset.placed = '1';
-    }
-  });
-  drawWires();
-}
-
 function initDrag() {
   $$('.node').forEach(el => {
     el.addEventListener('pointerdown', e => {
@@ -794,8 +916,12 @@ function initDrag() {
       el.classList.add('dragging');
       el.setPointerCapture(e.pointerId);
       const move = ev => {
-        el.style.left = Math.max(0, ev.clientX - box.left - ox) + 'px';
-        el.style.top = Math.max(0, ev.clientY - box.top - oy) + 'px';
+        const x = Math.max(0, Math.min(box.width - 60, ev.clientX - box.left - ox));
+        const y = Math.max(0, Math.min(box.height - 40, ev.clientY - box.top - oy));
+        el.style.left = x + 'px';
+        el.style.top = y + 'px';
+        const n = S.nodes.find(n => n.id === el.dataset.id);
+        if (n) { n.x = x / box.width; n.y = y / box.height; }
         drawWires();
       };
       const up = ev => {
@@ -816,7 +942,8 @@ function renderAll() {
   $('#sku').value = S.sku;
   paintSummary();
   runAudit();
-  requestAnimationFrame(() => { layoutNodes(true); drawWires(); });
+  renderNodes();
+  requestAnimationFrame(drawWires);
 }
 
 boot();

@@ -112,6 +112,69 @@ CATEGORIES = [
 # 纹样母题（作用于背景层，不碰商品像素）
 MOTIFS = ["荔枝", "佛手", "荷莲", "石榴", "蝴蝶飞鸟", "金线织法", "满洲窗格", "侨批印章"]
 
+# 背景库：可复用的环境空镜，与「图位构图」分开。
+# key 对应 assets/presets/bg-<key>.png，group 用于前端筛选，suffix 写进提示词。
+# 用户一旦选了背景，就以它为准，不再沿用场景自带的环境描述——否则会出现
+# 「选了纯白影棚、出图还是老木桌」这种自相矛盾。
+BACKGROUNDS = {
+    "studio-white": {"label": "纯白影棚", "group": "棚拍",
+                     "suffix": "纯白无缝影棚背景与浅灰地面过渡，柔和均匀顶光，干净空置。"},
+    "studio-grey": {"label": "高级灰影棚", "group": "棚拍",
+                    "suffix": "高级灰无缝背景，细微明暗渐变，柔和侧光，极简。"},
+    "studio-shadow": {"label": "斜切窗影", "group": "棚拍",
+                      "suffix": "浅米色墙面与台面，一道斜切窗影落在墙上，安静克制。"},
+    "wood-table": {"label": "老木茶桌", "group": "桌面",
+                   "suffix": "深色老木桌面，背景虚化的木窗与竹帘，自然侧光。"},
+    "linen": {"label": "亚麻布面", "group": "桌面",
+              "suffix": "米色亚麻布平铺台面，编织纹理清晰，柔和侧光形成自然褶皱。"},
+    "stone": {"label": "青石板", "group": "自然",
+              "suffix": "粗粝青石板台面，背景虚化的绿植与晨雾，自然光。"},
+    "window-light": {"label": "窗边台面", "group": "室内",
+                     "suffix": "窗边浅色木质台面，白色纱帘与虚化绿植，午后斜射光斑。"},
+    "dark-velvet": {"label": "墨绿丝绒", "group": "棚拍",
+                    "suffix": "深墨绿丝绒布面，中央柔和光斑，四周渐暗，细腻绒面质感。"},
+    "red-silk": {"label": "朱红绸缎", "group": "礼赠",
+                 "suffix": "朱红色绸缎铺底，背景虚化的木质礼盒与金色丝带，暖黄柔光。"},
+    "gift-box": {"label": "素色礼盒", "group": "礼赠",
+                 "suffix": "浅米色卡纸与打开的素色礼盒，麻绳与烫金边角虚化，柔和顶光。"},
+    "workshop": {"label": "手作工坊", "group": "工坊",
+                 "suffix": "木质工作台，背景虚化悬挂的手工具与麻绳卷，侧上方射灯，木屑可见。"},
+    "orchard": {"label": "果园枝头", "group": "自然",
+                "suffix": "岭南果园枝叶与斑驳阳光，绿色虚化背景，前景粗木台面。"},
+    "tea-room": {"label": "茶席冲泡", "group": "室内",
+                 "suffix": "竹席与老木茶桌，旁边虚化盖碗与热水蒸汽，暖色侧光。"},
+    "gallery": {"label": "画廊展台", "group": "室内",
+                "suffix": "纯白墙面与浅灰展台，顶部画廊射灯打出一束聚光，极简留白。"},
+    "street": {"label": "城市街墙", "group": "自然",
+               "suffix": "城市老街水泥灰墙与柏油路面，午后斜射光，浅景深。"},
+    "trade-desk": {"label": "外销账房", "group": "复古",
+                   "suffix": "深棕色柚木桌面，背景虚化的象牙折扇、黄铜航海仪与旧地图，暗金色调。"},
+}
+
+# 场景 → 默认背景，保证「不选背景」时也能出片
+SCENE_BG = {
+    "ceramic_daily": "wood-table",
+    "ceramic_macro": "dark-velvet",
+    "ceramic_gift": "red-silk",
+    "ceramic_trade": "trade-desk",
+    "apparel_street": "street",
+    "apparel_white": "studio-white",
+    "apparel_flat": "linen",
+    "apparel_detail": "studio-grey",
+    "tea_mountain": "orchard",
+    "tea_table": "tea-room",
+    "tea_cellar": "workshop",
+    "tea_gift": "gift-box",
+    "craft_desk": "window-light",
+    "craft_workshop": "workshop",
+    "craft_booth": "gallery",
+    "craft_gift": "gift-box",
+    "produce_orchard": "orchard",
+    "produce_basket": "linen",
+    "produce_gift": "gift-box",
+    "produce_table": "window-light",
+}
+
 # ---------------------------------------------------------------- 素材库
 ASSETS = os.path.join(ROOT, "assets")
 SUBJECT_DIR = os.path.join(ASSETS, "subjects")
@@ -731,9 +794,10 @@ def catalog():
         "lights": [{"key": k, "label": v["label"], "preset": preset_rel("light-%s.png" % k)}
                    for k, v in figures.LIGHTS.items()],
         "slot_presets": {k: preset_rel("slot-%s.png" % k) for k in figures.SLOTS},
-        "modes": [
-            {"key": "lock", "label": "像素锁定", "note": "生成背景后贴回原像素，保真最高，适合参赛演示"},
-            {"key": "i2i", "label": "图生图", "note": "主体/图位/机位/光位/纹样作为参考图送入模型"},
-            {"key": "t2i", "label": "文生图", "note": "纯文本生成，用于对照与概念图"},
-        ],
+        # 模式不再由用户选择：有图走图生图，没图走文生图。
+        # 像素锁定退化为「重出时的修复手段」，由前端在单张重出时显式触发。
+        "render_policy": {
+            "auto": "有商品主体或参考图时走图生图，否则文生图",
+            "repair": "单张重出可选像素锁定：只生成背景，再把原商品像素合成回去",
+        },
     }
