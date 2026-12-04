@@ -1327,6 +1327,8 @@ function setView(v) {
   if (v === 'library') renderLibrary();
   if (v === 'batch') renderBatch();
   if (v === 'atlas') renderAtlas();
+  if (v === 'motifs') renderMotifScroll();
+  if (v === 'history') renderChronicle();
 }
 
 /* ---------------- 编排连线 ---------------- */
@@ -2150,6 +2152,103 @@ async function pollBatch(id) {
   }
   S.batchBusy = false;
   $('#btnBatchRun').disabled = false;
+}
+
+/* ---------------- 母题库 · 岭南纹样志 ---------------- */
+// 每个母题配一张真实生成的纹样图（assets/presets/motif-*.png），
+// 文字按「出处 / 寓意 / 落笔」三段写，读起来像一页图录而不是产品卡。
+const MOTIF_TEXT = {
+  '荔枝': {
+    seal: '荔', virtue: '丰饶', source: '岭南盛夏 · 广彩常见',
+    text: '荔枝是岭南盛夏的果实，谐音「利」。在广彩盘心与侨批花边上，它常与枝叶同框，取生意顺遂、家族繁盛之意。',
+    brush: '落笔宜疏：果取朱红，叶用石绿，留白处让器物自己说话。',
+  },
+  '佛手': {
+    seal: '佛', virtue: '吉祥', source: '外销瓷 · 清中期',
+    text: '佛手柑形似合掌，取「福寿」之意。外销瓷上常与寿桃、石榴同框，是送给长辈与主顾的稳妥选择。',
+    brush: '形取其意，不必写实；一枚佛手，抵得上一句贺词。',
+  },
+  '荷莲': {
+    seal: '荷', virtue: '清雅', source: '文人瓷 · 茶器',
+    text: '出淤泥而不染，是文人瓷与茶器最常用的品格隐喻。适合克制的浅色叙事，也适合不想把话说满的商品。',
+    brush: '墨分五色，荷只取一色；留白比花瓣更重要。',
+  },
+  '石榴': {
+    seal: '石', virtue: '和合', source: '广彩 · 婚庆礼赠',
+    text: '多籽，寓意多子多福。广彩常以「榴开百子」入画，适合婚庆与家族礼赠这类讲究彩头的场合。',
+    brush: '开口处最见功夫：露籽而不俗，才叫喜气。',
+  },
+  '蝴蝶飞鸟': {
+    seal: '蝶', virtue: '自由', source: '外销瓷 · 十三行时期',
+    text: '外销瓷上的西洋蝶纹，是十三行时期中西纹样融合的直接证据。中国工匠照着西洋图册落笔，画出了自己的蝴蝶。',
+    brush: '翅上的斑点可以洋，飞势要中国。',
+  },
+  '金线织法': {
+    seal: '金', virtue: '工艺', source: '广彩 · 织金',
+    text: '广彩「织金」把金彩织进画面，是它区别于其他彩瓷的核心工艺标识。金不是装饰，是身价的证明。',
+    brush: '金线宜少不宜多；一线压住全局，多则俗。',
+  },
+  '满洲窗格': {
+    seal: '窗', virtue: '秩序', source: '岭南骑楼 · 彩色玻璃',
+    text: '岭南骑楼的彩色玻璃窗格，几何秩序强，光透进来会在地面留下色块。适合做背景分割与版式骨架。',
+    brush: '格眼要正，色要旧；新玻璃做不出老骑楼的光。',
+  },
+  '侨批印章': {
+    seal: '批', virtue: '信用', source: '侨批 · 商号票据',
+    text: '侨批是汇款与家书合一的凭证，朱红印章盖下去，代表「钱到、话到、信用到」。在没有合同的年代，一枚章就是一份承诺。',
+    brush: '印要正，边要残；太完整的印章，反而像假的。',
+  },
+};
+
+function motifArt(name) {
+  const L = lib();
+  const it = (L.motifs || []).find(m => m.key === name);
+  return it && it.rel ? imgUrl(it.rel) : '';
+}
+
+function renderMotifScroll() {
+  const box = $('#motifScroll');
+  if (!box) return;
+  const names = Object.keys(MOTIF_TEXT);
+  box.innerHTML = names.map((name, i) => {
+    const m = MOTIF_TEXT[name];
+    const art = motifArt(name);
+    return `<article class="m-card" data-motif="${esc(name)}">
+      <div class="m-art">
+        ${art ? `<img src="${art}" alt="${esc(name)}纹样" loading="lazy">` : '<i>暂无图</i>'}
+        <span class="m-no">${String(i + 1).padStart(2, '0')}</span>
+        <span class="m-virtue">${esc(m.virtue)}</span>
+      </div>
+      <div class="m-body">
+        <div class="m-title">
+          <span class="m-seal">${esc(m.seal)}</span>
+          <div><h3>${esc(name)}</h3><small>${esc(m.source)}</small></div>
+        </div>
+        <p class="m-text">${esc(m.text)}</p>
+        <p class="m-brush"><span>落笔</span>${esc(m.brush)}</p>
+        <button class="m-use" data-use="${esc(name)}">取此纹样 →</button>
+      </div>
+    </article>`;
+  }).join('');
+  $$('#motifScroll [data-use]').forEach(b => b.onclick = () => {
+    S.motif = b.dataset.use;
+    S.motifPath = '';
+    renderMotifs(); paintSummary(); auditSoon(); saveCache();
+    setView('work');
+    toast('已取「' + b.dataset.use + '」入工作台');
+  });
+}
+
+/* ---------------- 三百年 · 来样编年 ---------------- */
+// 编年条目写在 HTML 里（截图与搜索都能直接读到），
+// 这里只负责进入视图时播一次淡入，让长页面有「翻卷」的节奏。
+function renderChronicle() {
+  const items = $$('#view-history .ch-item');
+  items.forEach((el, i) => {
+    el.style.setProperty('--i', i);
+    el.classList.remove('in');
+  });
+  requestAnimationFrame(() => items.forEach(el => el.classList.add('in')));
 }
 
 /* ---------------- 预设图鉴 ---------------- */
