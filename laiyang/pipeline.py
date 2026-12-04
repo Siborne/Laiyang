@@ -761,9 +761,13 @@ def subject_library():
     out = []
     if not os.path.isdir(SUBJECT_DIR):
         return out
-    for fn in sorted(os.listdir(SUBJECT_DIR)):
-        if not fn.lower().endswith(".png"):
-            continue
+    # 按 SUBJECT_LABELS 的声明顺序排，别用文件名字典序：
+    # 否则 apparel 下 -bag 会排在 -dress 前面，切到服饰默认主体成了托特包，
+    # 而机位 / 构图的服饰白模是连衣裙，看起来对不上。
+    rank = {k: i for i, k in enumerate(SUBJECT_LABELS)}
+    files = sorted((f for f in os.listdir(SUBJECT_DIR) if f.lower().endswith(".png")),
+                   key=lambda f: (rank.get(os.path.splitext(f)[0], 10 ** 6), f))
+    for fn in files:
         path = os.path.join(SUBJECT_DIR, fn)
         try:
             with Image.open(path) as im:
@@ -806,6 +810,15 @@ def catalog():
             return None
         return os.path.relpath(fp, os.path.dirname(ROOT)).replace("\\", "/")
 
+    def cat_preset(kind, cat, key):
+        """按品类取预设图，缺图时退回通用图。"""
+        for name in ("%s-%s-%s.png" % (kind, cat, key), "%s-%s.png" % (kind, key)):
+            rel = preset_rel(name)
+            if rel:
+                return rel
+        return None
+
+    cats = [c["key"] for c in CATEGORIES]
     out = []
     for c in CATEGORIES:
         out.append({
@@ -823,13 +836,16 @@ def catalog():
         "motifs": MOTIFS,
         "motif_presets": [{"key": m, "label": m, "rel": preset_rel("motif-%s.png" % m.replace(" ", ""))}
                           for m in MOTIFS],
-        "cameras": [{"key": k, "label": v["label"], "preset": preset_rel("camera-%s.png" % k)}
+        "cameras": [{"key": k, "label": v["label"], "preset": preset_rel("camera-%s.png" % k),
+                     "presets": {cat: cat_preset("camera", cat, k) for cat in cats}}
                     for k, v in figures.CAMERAS.items()],
         "narratives": [{"key": k, "label": v["label"], "audience": v["audience"]}
                        for k, v in figures.NARRATIVES.items()],
         "lights": [{"key": k, "label": v["label"], "preset": preset_rel("light-%s.png" % k)}
                    for k, v in figures.LIGHTS.items()],
         "slot_presets": {k: preset_rel("slot-%s.png" % k) for k in figures.SLOTS},
+        "slot_presets_by_cat": {k: {cat: cat_preset("slot", cat, k) for cat in cats}
+                                for k in figures.SLOTS},
         # 模式不再由用户选择：有图走图生图，没图走文生图。
         # 像素锁定退化为「重出时的修复手段」，由前端在单张重出时显式触发。
         "render_policy": {

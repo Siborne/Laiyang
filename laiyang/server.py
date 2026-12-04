@@ -116,6 +116,36 @@ def _read_ref(rel, role, label=""):
         return None
 
 
+REF_ROLE_TEXT = {
+    "subject": "商品主体：器型、比例、纹样、颜色、Logo、文字必须与它完全一致，不能重绘",
+    "slot": "构图参考：只决定商品在画面中的位置、占比与留白，不要照抄它的背景",
+    "camera": "机位参考：只决定拍摄角度与透视，构图与背景仍按构图参考与背景要求",
+    "light": "光位参考：只决定光源方向、软硬与色温，光影关系照它来",
+    "background": "背景空镜：直接作为环境与台面，不要在里面再放商品",
+    "motif": "纹样母题：只作为背景纹理出现，不要覆盖商品本体",
+    "scene": "场景模板：提供环境气质，商品与光影仍按前面几条",
+    "extra": "补充参考：仅作风格与道具参考",
+}
+
+
+def _ref_guide(refs):
+    """按这次真实送出的参考图生成编号说明。
+
+    以前这里写死「1 商品主体，2 图位构图，3 机位…」。用户没选背景或纹样时，
+    编号就和实际图片错位，模型会把构图图当成背景。现在按 refs 的真实顺序生成。
+    """
+    if not refs:
+        return ""
+    lines = []
+    for i, r in enumerate(refs, 1):
+        role = r.get("role") or "extra"
+        lines.append("%d %s" % (i, REF_ROLE_TEXT.get(role, REF_ROLE_TEXT["extra"])))
+    return ("\n本次共 %d 张参考图，按顺序分别是：\n%s\n"
+            "严格遵守每张参考图的职责边界；参考图里出现的文字、箭头、标注一律不要照抄。"
+            "背景保持简洁，不要出现商品的重影、倒影分身或第二个商品。"
+            % (len(refs), "；\n".join(lines)))
+
+
 def _ref_set(data, slot):
     """组装本次出图的参考图：主体 → 图位构图 → 机位 → 光位 → 背景 → 纹样 → 场景/补充。
 
@@ -131,18 +161,22 @@ def _ref_set(data, slot):
     camera = data.get("camera") or "front"
     light = data.get("light") or "natural"
     bg = data.get("bg") or ""
+    category = data.get("category") or "ceramic"
 
     if data.get("subject_path"):
         r = _read_ref(data["subject_path"], "subject", "商品主体")
         if r:
             refs.append(r)
-    r = _read_ref(slot_refs.get(slot) or _preset_rel("slot-" + slot), "slot", "图位构图")
+    r = _read_ref(slot_refs.get(slot) or _cat_preset_rel("slot", category, slot),
+                  "slot", "构图参考")
     if r:
         refs.append(r)
-    r = _read_ref(camera_refs.get(camera) or _preset_rel("camera-" + camera), "camera", "机位参考")
+    r = _read_ref(camera_refs.get(camera) or _cat_preset_rel("camera", category, camera),
+                  "camera", "机位参考")
     if r:
         refs.append(r)
-    r = _read_ref(light_refs.get(light) or _preset_rel("light-" + light), "light", "光位参考")
+    r = _read_ref(light_refs.get(light) or _cat_preset_rel("light", category, light),
+                  "light", "光位参考")
     if r:
         refs.append(r)
     r = _read_ref(bg_refs.get(bg) or (_preset_rel("bg-" + bg) if bg else ""), "background", "背景空镜")
@@ -181,6 +215,18 @@ def _preset_rel(name):
     return os.path.relpath(fp, WORK).replace("\\", "/") if os.path.exists(fp) else ""
 
 
+def _cat_preset_rel(kind, category, key):
+    """按品类取预设图：优先 camera-{品类}-{key}，没有再退回通用 camera-{key}。
+
+    机位 / 构图都对每个品类单独出一套图，避免服装品类看到一只杯子。
+    """
+    for name in ("%s-%s-%s" % (kind, category, key), "%s-%s" % (kind, key)):
+        rel = _preset_rel(name)
+        if rel:
+            return rel
+    return ""
+
+
 def _library():
     """素材库：与「发样单」解耦的可复用预设。
 
@@ -189,15 +235,21 @@ def _library():
     弹出一个卡片选择器，不再靠下拉框看文字。
     """
     groups = {}
+    cats = [c["key"] for c in pipeline.CATEGORIES]
     cams = []
     for key, cfg in figures.CAMERAS.items():
         rel = _preset_rel("camera-" + key)
-        cams.append({"key": key, "label": cfg["label"], "rel": rel, "url": _url_for(_resolve(rel)) if rel else "",
+        presets = {cat: _cat_preset_rel("camera", cat, key) for cat in cats}
+        cams.append({"key": key, "label": cfg["label"], "rel": rel,
+                     "presets": presets,
+                     "url": _url_for(_resolve(rel)) if rel else "",
                      "suffix": cfg["suffix"]})
     lights = []
     for key, cfg in figures.LIGHTS.items():
         rel = _preset_rel("light-" + key)
-        lights.append({"key": key, "label": cfg["label"], "rel": rel, "url": _url_for(_resolve(rel)) if rel else "",
+        lights.append({"key": key, "label": cfg["label"], "rel": rel,
+                       "presets": {cat: _cat_preset_rel("light", cat, key) for cat in cats},
+                       "url": _url_for(_resolve(rel)) if rel else "",
                        "suffix": cfg["suffix"]})
     bgs = []
     for key, cfg in pipeline.BACKGROUNDS.items():
@@ -211,7 +263,9 @@ def _library():
         rel = _preset_rel("slot-" + key)
         slots.append({"key": key, "label": cfg["label"], "ratio": cfg["ratio"],
                       "note": cfg["note"], "layout": cfg.get("layout", ""),
-                      "rel": rel, "url": _url_for(_resolve(rel)) if rel else ""})
+                      "rel": rel,
+                      "presets": {cat: _cat_preset_rel("slot", cat, key) for cat in cats},
+                      "url": _url_for(_resolve(rel)) if rel else ""})
     motifs = []
     for name in pipeline.MOTIFS:
         rel = _preset_rel("motif-" + name.replace(" ", ""))
@@ -270,6 +324,69 @@ def _load_orders(limit=20):
     return items
 
 
+# ---------------------------------------------------------------- 后台任务
+# 一次发样要跑十几秒到几分钟。前台请求会一直挂着、页面只能干等，
+# 所以改成后台线程跑，前端轮询 /api/jobs/{id} 拿真实进度。
+import threading  # noqa: E402
+
+JOBS = {}
+JOBS_LOCK = threading.Lock()
+JOB_TTL = 6 * 3600
+
+
+def _job_new(total=0):
+    job_id = uuid.uuid4().hex[:12]
+    with JOBS_LOCK:
+        JOBS[job_id] = {
+            "id": job_id, "state": "running", "done": 0, "total": total,
+            "label": "排队中", "started": time.time(), "error": "",
+            "result": None,
+        }
+        # 顺手清掉过期的旧任务，避免常驻进程越攒越多。
+        for k in [k for k, v in JOBS.items() if time.time() - v["started"] > JOB_TTL]:
+            JOBS.pop(k, None)
+    return job_id
+
+
+def _job_update(job_id, **kw):
+    with JOBS_LOCK:
+        job = JOBS.get(job_id)
+        if job:
+            job.update(kw)
+
+
+def _job_get(job_id):
+    with JOBS_LOCK:
+        job = JOBS.get(job_id)
+        return dict(job) if job else None
+
+
+def _start_job(handler, data):
+    slots = data.get("slots") or figures.DEFAULT_SLOTS
+    job_id = _job_new(len(slots))
+
+    def run():
+        def progress(done, total, label):
+            _job_update(job_id, done=done, total=total, label=label)
+        try:
+            result = handler._run_order(data, progress=progress)
+            # 全部失败时不能报「完成 0 张」：那会让用户以为已经出图了。
+            if not result.get("items") and result.get("errors"):
+                first = result["errors"][0]
+                _job_update(job_id, state="error", done=len(slots),
+                            error="%s：%s" % (first.get("label") or first.get("slot"), first.get("error")),
+                            label="失败", result=result)
+            else:
+                _job_update(job_id, state="done", done=len(slots), label="完成",
+                            result=result)
+        except Exception as e:
+            _job_update(job_id, state="error", error=str(e),
+                        result={"audit": getattr(e, "audit", None)})
+
+    threading.Thread(target=run, daemon=True).start()
+    return {"id": job_id, "state": "running"}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "Laiyang/0.1"
 
@@ -319,7 +436,8 @@ class Handler(BaseHTTPRequestHandler):
                 if os.path.exists(DEMO_PRODUCT) else None
             payload["slots"] = [{"key": k, "label": v["label"], "ratio": v["ratio"],
                                  "note": v["note"], "layout": v.get("layout", ""),
-                                 "preset": payload.get("slot_presets", {}).get(k)}
+                                 "preset": payload.get("slot_presets", {}).get(k),
+                                 "presets": payload.get("slot_presets_by_cat", {}).get(k, {})}
                                 for k, v in figures.SLOTS.items()]
             payload["default_slots"] = figures.DEFAULT_SLOTS
             payload["ratios"] = list(figures.RATIOS.keys())
@@ -327,6 +445,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, payload)
         if u.path == "/api/orders":
             return self._send(200, {"items": _load_orders()})
+        if u.path.startswith("/api/jobs/"):
+            job = _job_get(u.path.rsplit("/", 1)[-1])
+            if not job:
+                return self._send(404, {"error": "任务不存在或已过期"})
+            return self._send(200, job)
         if u.path == "/api/img":
             q = urllib.parse.parse_qs(u.query)
             p = _safe((q.get("p") or [""])[0])
@@ -439,7 +562,18 @@ class Handler(BaseHTTPRequestHandler):
             return self._handle_test(data)
 
         if u.path == "/api/order":
-            return self._handle_order(data)
+            try:
+                return self._send(200, self._run_order(data))
+            except ValueError as e:
+                body = {"error": str(e)}
+                if getattr(e, "audit", None):
+                    body["audit"] = e.audit
+                return self._send(422 if getattr(e, "audit", None) else 400, body)
+            except Exception as e:
+                return self._send(500, {"error": str(e)})
+
+        if u.path == "/api/jobs":
+            return self._send(200, _start_job(self, data))
 
         if u.path == "/api/regenerate":
             return self._handle_regenerate(data)
@@ -570,14 +704,7 @@ class Handler(BaseHTTPRequestHandler):
                 res = provider.generate(gen_prompt, "%dx%d" % (gw, gh), scene=scene,
                                         ref_images=[], mode="text2img")
         else:
-            gen_prompt = prompt + (
-                "\n参考图按顺序给出：1 商品主体，2 图位构图，3 机位，4 光位，5 背景空镜，6 纹样母题。"
-                "商品本体必须与参考图 1 完全一致：器型、比例、纹样、颜色、Logo、文字都不能改；"
-                "只允许替换背景、光影、道具与台面。图位参考只决定商品在画面中的位置与占比，"
-                "机位参考决定拍摄角度，光位参考决定光源方向，背景空镜提供环境与台面，"
-                "纹样母题只作为背景纹理出现，不要盖住商品。"
-                "背景保持简洁，不要出现商品的重影、倒影分身或第二个商品。"
-                if mode == "i2i" else "")
+            gen_prompt = prompt + _ref_guide(refs_used) if mode == "i2i" else prompt
             gen_prompt += "\n画面中不要出现任何文字、水印、箭头、标注或拼图分格。"
             res = provider.generate(gen_prompt, "%dx%d" % (gw, gh), scene=scene,
                                     ref_images=refs_used, mode="img2img" if mode == "i2i" else "text2img")
@@ -623,19 +750,17 @@ class Handler(BaseHTTPRequestHandler):
         v["refs"] = ref_meta
         return out_png, place, v, res.get("note", provider.name), scene
 
-    def _handle_order(self, data):
+    def _run_order(self, data, progress=None):
+        """执行一次发样。progress(done, total, label) 用于前端轮询进度。"""
         product = _resolve(data.get("subject_path") or data.get("product_path")) or (
             DEMO_PRODUCT if os.path.exists(DEMO_PRODUCT) else None)
         if (not product or not os.path.exists(product)) and not data.get("allow_no_subject"):
-            return self._send(400, {"error": "主体资产不存在，请先上传商品照或选择主体库素材"})
+            raise ValueError("主体资产不存在，请先上传商品照或选择主体库素材")
         subj = b""
         if product and os.path.exists(product):
             with open(product, "rb") as f:
                 subj = f.read()
-        try:
-            provider = prov_mod.get_provider(data.get("provider"))
-        except Exception as e:
-            return self._send(400, {"error": str(e)})
+        provider = prov_mod.get_provider(data.get("provider"))
 
         category = data.get("category") or "ceramic"
         light = data.get("light") or "natural"
@@ -650,10 +775,9 @@ class Handler(BaseHTTPRequestHandler):
                             data.get("motif_name") or "", data.get("user_prompt") or "",
                             allowed_points=allowed)
         if not audit["ok"]:
-            return self._send(422, {
-                "error": "诚信校验未通过，请先处理拦截项再发样。",
-                "audit": audit,
-            })
+            err = ValueError("诚信校验未通过，请先处理拦截项再发样。")
+            err.audit = audit
+            raise err
         order_id = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
         order_dir = os.path.join(OUT, order_id)
         os.makedirs(order_dir, exist_ok=True)
@@ -661,10 +785,15 @@ class Handler(BaseHTTPRequestHandler):
         narrative_slug = figures.safe_name(narrative)
 
         items, errs = [], []
+        total = len(slots)
+        if progress:
+            progress(0, total, "准备生成")
         for idx, slot in enumerate(slots, 1):
             if slot not in figures.SLOTS:
-                errs.append({"slot": slot, "error": "未知图位"})
+                errs.append({"slot": slot, "error": "未知构图"})
                 continue
+            if progress:
+                progress(idx - 1, total, figures.SLOTS[slot]["label"])
             try:
                 size = figures.size_for(slot, ratio if slot in ("hero", "selling", "detail", "size", "gift") else None)
                 out_png, place, v, note, scene = self._render_one(
@@ -684,6 +813,8 @@ class Handler(BaseHTTPRequestHandler):
                 })
             except Exception as e:
                 errs.append({"slot": slot, "label": figures.SLOTS[slot]["label"], "error": str(e)})
+            if progress:
+                progress(idx, total, figures.SLOTS[slot]["label"])
 
         record = {
             "id": order_id, "time": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -708,9 +839,9 @@ class Handler(BaseHTTPRequestHandler):
             "audit": audit,
         }
         _save_order(record)
-        return self._send(200, {"ok": bool(items), "id": order_id,
-                                "items": items, "errors": errs, "audit": audit,
-                                "record": record})
+        return {"ok": bool(items), "id": order_id,
+                "items": items, "errors": errs, "audit": audit,
+                "record": record}
 
     def _handle_regenerate(self, data):
         order_id = data.get("id")

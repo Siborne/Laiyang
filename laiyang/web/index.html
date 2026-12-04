@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>来样 LAIYANG · 一件商品，一套可上架的图</title>
-<meta name="description" content="来样 LAIYANG：上传一张商品照，勾选卖点，输出一套按电商图位排好序的商品图。商品本体像素不进入生成模型。">
+<meta name="description" content="来样 LAIYANG：上传一张商品照，勾选卖点，输出一套按电商构图排好序的商品图。商品本体像素不进入生成模型。">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23B33A2B'/%3E%3Ctext x='16' y='23' font-size='19' text-anchor='middle' fill='%23fff' font-family='serif'%3E样%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="/web/style.css">
 </head>
@@ -94,10 +94,10 @@
       </section>
 
       <section class="group">
-        <div class="g-head"><span class="g-no">04</span><span class="g-title">构图图位</span>
+        <div class="g-head"><span class="g-no">04</span><span class="g-title">构图</span>
           <span class="count" id="slotCount">0</span>
         </div>
-        <p class="hint" style="margin:-4px 13px 8px">图位决定商品放哪、占多大，不是背景。</p>
+        <p class="hint" style="margin:-4px 13px 8px">构图决定商品放哪、占多大，不是背景。可多选。</p>
         <div class="slots" id="slotBox"></div>
       </section>
 
@@ -138,11 +138,30 @@
           <button class="bt" id="btnFoldAll" title="折叠/展开全部节点">折叠</button>
           <button class="bt" id="btnTidy" title="重新排列">整理</button>
         </div>
+        <!-- 出图进度：留在工作台里，不跳页；完成后可最小化 -->
+        <div class="job" id="job" aria-live="polite">
+          <div class="job-head">
+            <span class="job-dot"></span>
+            <b id="jobTitle">正在出图</b>
+            <span class="job-pct" id="jobPct">0%</span>
+            <button class="job-btn" id="jobMin" title="最小化">－</button>
+          </div>
+          <div class="job-bar"><i id="jobBar"></i></div>
+          <div class="job-sub"><span id="jobStep">准备中</span><b id="jobCount">0 / 0</b></div>
+          <div class="job-done" id="jobDone">
+            <div class="job-thumbs" id="jobThumbs"></div>
+            <div class="job-act">
+              <button class="tbtn" id="jobOpenGallery">在图集查看</button>
+              <button class="tbtn" id="jobClose">关闭</button>
+            </div>
+          </div>
+        </div>
+        <button class="job-pill" id="jobPill">出图中 <b id="jobPillPct">0%</b></button>
       </div>
 
       <div class="gallery-wrap" id="galleryWrap">
         <div class="gallery-head">
-          <div><b>成套样张</b><span id="galleryMeta">发样后按图位顺序揭晓</span></div>
+          <div><b>成套样张</b><span id="galleryMeta">发样后按构图顺序揭晓</span></div>
           <button class="tbtn" id="btnExport2">导出 ZIP</button>
         </div>
         <div class="gallery" id="gallery"></div>
@@ -207,7 +226,7 @@
       <div>
         <p class="kicker">OUTPUT SET</p>
         <h1>成套样张</h1>
-        <p class="sub">按电商图位排序，每张带合规章与真实尺寸。单张可重出，不重跑整套。</p>
+        <p class="sub">按电商构图排序，每张带合规章与真实尺寸。单张可重出，不重跑整套。</p>
       </div>
       <div class="page-act">
         <button class="tbtn" id="btnShelf" onclick="document.querySelector('[data-view=shelf]').click()">货架模拟</button>
@@ -215,6 +234,8 @@
         <button class="tbtn" onclick="document.querySelector('[data-view=work]').click()">回递样台</button>
       </div>
     </header>
+    <!-- 图集页按来样单分组，展示所有历史成品，不只最近一单 -->
+    <div class="hist" id="galleryHistory"></div>
     <div class="gallery big" id="galleryPage"></div>
     <div class="empty" id="galleryPageEmpty"><div><span class="big serif">尚 无 样 张</span>先回递样台发一次样</div></div>
   </div>
@@ -284,14 +305,14 @@
   <div class="page history">
     <header class="page-head">
       <div><p class="kicker">THREE HUNDRED YEARS</p><h1>三百年来样史</h1>
-        <p class="sub">从十三行码头到今天的电商图位，同一条商业逻辑，换了一套工具。</p></div>
+        <p class="sub">从十三行码头到今天的电商构图，同一条商业逻辑，换了一套工具。</p></div>
     </header>
     <div class="timeline">
       <div class="tl-item"><span class="year">1685</span><div><h3>粤海关设立</h3><p>广州成为对外贸易口岸，外商带着样货与纹样图册上岸，找本地工匠「来样加工」。</p></div></div>
       <div class="tl-item"><span class="year">1757</span><div><h3>一口通商</h3><p>十三行成为唯一对外通商口岸。广彩、丝绸、茶叶从这里装船，纹样按外商来样定制。</p></div></div>
       <div class="tl-item"><span class="year">1868</span><div><h3>USG 幸运瓷</h3><p>一位美国船长在广州定制「USG」纹样瓷器，赠予格兰特总统夫妇。来样加工进入私人高端定制。</p></div></div>
       <div class="tl-item"><span class="year">1900s</span><div><h3>侨批与商号</h3><p>侨批印章、商号票据构成岭南商业的信用体系。朱红印章成为「可追溯」的视觉符号。</p></div></div>
-      <div class="tl-item"><span class="year">2026</span><div><h3>来样 LAIYANG</h3><p>商户递一张商品照，AI 出整套电商图位。商品本体像素不进入生成模型，保真由架构保证。</p></div></div>
+      <div class="tl-item"><span class="year">2026</span><div><h3>来样 LAIYANG</h3><p>商户递一张商品照，AI 出整套电商构图。商品本体像素不进入生成模型，保真由架构保证。</p></div></div>
     </div>
     <div class="manifesto">
       <p>三百年前，外商递样，工匠出样。</p>

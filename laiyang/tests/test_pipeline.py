@@ -245,9 +245,49 @@ class ApiTests(unittest.TestCase):
         self.assertGreaterEqual(len(lib["backgrounds"]), 12)
         self.assertGreaterEqual(len(lib["motifs"]), 8)
         self.assertGreaterEqual(len(lib["slots"]), 8)
+        # 机位 / 光位 / 构图必须按品类各有一套图，不能五个品类共用杯子图。
+        cats = [c["key"] for c in self.get("/api/state")["categories"]]
+        for kind in ("cameras", "lights", "slots"):
+            for it in lib[kind]:
+                for cat in cats:
+                    self.assertTrue((it.get("presets") or {}).get(cat),
+                                    "%s/%s 缺品类图 %s" % (kind, it["key"], cat))
         for group in ("cameras", "lights", "backgrounds", "motifs", "slots"):
             self.assertTrue(all(x["rel"] for x in lib[group]), group)
         self.assertTrue(lib["background_groups"])
+
+    def test_job_returns_progress_and_fails_loudly(self):
+        """后台任务要能轮询；一张图都没出时必须报 error，不能报「完成 0 张」。"""
+        cat = self.get("/api/state")["categories"][0]
+        subj = next(s for s in cat["subjects"] if s["alpha"])
+        job = self.post("/api/jobs", {
+            "category": cat["key"], "subject_path": subj["rel"],
+            "slots": ["hero", "detail"], "selling_points": cat["points"][:2],
+            "provider": "mock", "sku": "TEST-JOB"})
+        self.assertEqual(job["state"], "running")
+        seen = set()
+        for _ in range(120):
+            st = self.get("/api/jobs/" + job["id"])
+            seen.add((st["state"], st["done"]))
+            if st["state"] in ("done", "error"):
+                break
+            time.sleep(0.5)
+        self.assertEqual(st["state"], "done")
+        self.assertEqual(st["done"], st["total"])
+        self.assertEqual(len(st["result"]["items"]), 2)
+        self.assertTrue(any(d > 0 for _, d in seen))
+
+        bad = self.post("/api/jobs", {
+            "category": cat["key"], "subject_path": subj["rel"],
+            "slots": ["hero"], "selling_points": cat["points"][:1],
+            "provider": "no-such-provider"})
+        for _ in range(60):
+            st = self.get("/api/jobs/" + bad["id"])
+            if st["state"] in ("done", "error"):
+                break
+            time.sleep(0.5)
+        self.assertEqual(st["state"], "error")
+        self.assertTrue(st["error"])
 
     def test_each_category_has_six_subjects(self):
         """每个品类至少 6 个可选预设商品，不能只有一张演示图。"""
