@@ -524,8 +524,28 @@ function layoutNodes(list = S.nodes) {
 // 不再把「两个节点靠得近」或「拖到下方」当成错误：用户可能故意叠放或下移，
 // 每次渲染都重排会把刚拖好的位置抹掉。画布尺寸会跟着最靠下的节点长高。
 function fixOverlap() {
+  placeUnpositioned();
   const bad = S.nodes.some(a => !Number.isFinite(a.x) || !Number.isFinite(a.y));
   if (bad) layoutNodes();
+}
+
+// 只给「还没有坐标」的新节点找空位，已摆好的节点一律不动。
+function placeUnpositioned() {
+  const cols = gridCols();
+  if (!cols) return;
+  const occupied = new Set(S.nodes.filter(n => Number.isFinite(n.x) && Number.isFinite(n.y))
+    .map(n => Math.round(n.x) + ':' + Math.round(n.y)));
+  let cell = 0;
+  S.nodes.forEach(n => {
+    if (Number.isFinite(n.x) && Number.isFinite(n.y)) return;
+    while (cell < 200) {
+      const x = PAD_X + (cell % cols) * (NODE_W + NODE_GAP_X);
+      const y = PAD_Y + Math.floor(cell / cols) * ROW_H;
+      cell += 1;
+      const key = x + ':' + y;
+      if (!occupied.has(key)) { n.x = x; n.y = y; occupied.add(key); break; }
+    }
+  });
 }
 
 function slotKeys() {
@@ -552,7 +572,10 @@ function syncNodes() {
 
   // 新节点落到第一个空网格位；已有节点保留用户拖过的位置。
   const occupied = new Set(next.filter(n => n.x != null).map(n => n.x + ':' + n.y));
-  const cols = Math.max(1, gridCols());
+  const cols = gridCols();
+  // 画布还没显示（宽度 0，比如首屏在素材库）时不落位：
+  // 否则会按 1 列竖着堆，切到工作台后再也不会自动摆正。
+  if (!cols) { S.nodes = next; return; }
   let cell = 0;
   next.forEach(n => {
     if (n.x != null) return;
@@ -607,8 +630,8 @@ function renderNodes() {
   syncNodes();
   const colsNow = gridCols();
   if (!colsNow) return;
-  // 列数变了（窗口缩放 / 首次布局）就整体重排，避免留下按旧列数算的坐标。
-  if (S.cols !== colsNow) layoutNodes();
+  // 列数变了也不自动重排：用户拖好的位置必须保留。
+  // 只有点「整理」才会调用 layoutNodes()。
   S.cols = colsNow;
   fixOverlap();
   const box = $('#nodes');
@@ -617,7 +640,10 @@ function renderNodes() {
   // 画布高度要容纳最靠下的节点（用户可能把节点拖到别处），不能只按行数算。
   const rows = Math.max(1, Math.ceil(S.nodes.length / cols),
     Math.ceil((Math.max(0, ...S.nodes.map(n => (n.y || 0) + 120)) - PAD_Y) / ROW_H));
-  const cw = PAD_X * 2 + cols * NODE_W + (cols - 1) * NODE_GAP_X;
+  // 宽度同样按最靠右的节点撑开，栏宽收窄时节点不会被挤到画布外。
+  const gridW = PAD_X * 2 + cols * NODE_W + (cols - 1) * NODE_GAP_X;
+  const needW = Math.max(0, ...S.nodes.map(n => (n.x || 0) + NODE_W + PAD_X));
+  const cw = Math.max(gridW, needW);
   const ch = PAD_Y + rows * ROW_H + 30;
   box.style.width = cw + 'px';
   box.style.height = ch + 'px';
@@ -1472,6 +1498,72 @@ function initDrag() {
   });
 }
 
+/* ---------------- 拖动吸附 / 对齐参考线 ---------------- */
+// 只做「拖动时的视觉吸附」，不改别人的坐标、不自动整理。
+// 真正重排只在用户点「整理」时发生。
+const SNAP = 6;          // 边缘/中线 6px 内吸附
+const GRID_SNAP = 8;     // 与 8px 网格的吸附阈值
+
+function clearGuides() {
+  const v = $('#guideV'), h = $('#guideH');
+  if (v) v.classList.remove('on');
+  if (h) h.classList.remove('on');
+}
+
+// 计算吸附：返回吸附后的坐标，以及要对齐的参考线位置（画布坐标）。
+function snapNode(id, x, y, w, h) {
+  const others = S.nodes.filter(n => n.id !== id).map(n => {
+    const el = document.querySelector(`.node[data-id="${n.id}"]`);
+    return el ? { x: n.x, y: n.y, w: el.offsetWidth || NODE_W, h: el.offsetHeight || 120 } : null;
+  }).filter(Boolean);
+
+  const xCands = [{ at: 0, type: 'edge' }, { at: PAD_X, type: 'edge' }];
+  const yCands = [{ at: PAD_Y, type: 'edge' }];
+  others.forEach(o => {
+    xCands.push({ at: o.x, type: 'edge' }, { at: o.x + o.w, type: 'edge' },
+                { at: o.x + o.w / 2, type: 'center' });
+    yCands.push({ at: o.y, type: 'edge' }, { at: o.y + o.h, type: 'edge' },
+                { at: o.y + o.h / 2, type: 'center' });
+  });
+
+  // 自身三条参考边：左/中/右、上/中/下。
+  const xs = [x, x + w / 2, x + w];
+  const ys = [y, y + h / 2, y + h];
+  let bestX = null, bestY = null;
+  xs.forEach(v => xCands.forEach(c => {
+    const d = Math.abs(v - c.at);
+    if (d <= SNAP && (!bestX || d < bestX.d)) bestX = { d, delta: c.at - v, at: c.at };
+  }));
+  ys.forEach(v => yCands.forEach(c => {
+    const d = Math.abs(v - c.at);
+    if (d <= SNAP && (!bestY || d < bestY.d)) bestY = { d, delta: c.at - v, at: c.at };
+  }));
+
+  let nx = x, ny = y;
+  if (bestX) nx = x + bestX.delta;
+  else {
+    // 没有邻居可对齐时退到 8px 网格，避免像素级毛边。
+    const gx = Math.round(x / GRID_SNAP) * GRID_SNAP;
+    if (Math.abs(gx - x) <= GRID_SNAP / 2) nx = gx;
+  }
+  if (bestY) ny = y + bestY.delta;
+  else {
+    const gy = Math.round(y / GRID_SNAP) * GRID_SNAP;
+    if (Math.abs(gy - y) <= GRID_SNAP / 2) ny = gy;
+  }
+
+  const v = $('#guideV'), hEl = $('#guideH');
+  if (v) {
+    if (bestX) { v.style.left = Math.round(bestX.at) + 'px'; v.classList.add('on'); }
+    else v.classList.remove('on');
+  }
+  if (hEl) {
+    if (bestY) { hEl.style.top = Math.round(bestY.at) + 'px'; hEl.classList.add('on'); }
+    else hEl.classList.remove('on');
+  }
+  return { x: nx, y: ny };
+}
+
 /* ---------------- 画布缩放 / 平移 ---------------- */
 // 画布默认 100%，Ctrl+滚轮缩放 40%–160%；空白处按住拖动可平移（抓取手型）。
 const ZOOM_MIN = 0.4, ZOOM_MAX = 1.6, ZOOM_STEP = 0.1;
@@ -1643,16 +1735,21 @@ function startNodeDrag(e, el) {
 
   const move = ev => {
     if (Math.abs(ev.clientX - e.clientX) > 2 || Math.abs(ev.clientY - e.clientY) > 2) moved = true;
-    const x = Math.max(0, Math.min(box.width / z - NODE_W, startX + (ev.clientX - e.clientX) / z));
-    const y = Math.max(0, Math.min(box.height / z - 40, startY + (ev.clientY - e.clientY) / z));
-    el.style.left = Math.round(x) + 'px';
-    el.style.top = Math.round(y) + 'px';
-    if (node) { node.x = Math.round(x); node.y = Math.round(y); }
+    const rawX = Math.max(0, Math.min(box.width / z - NODE_W, startX + (ev.clientX - e.clientX) / z));
+    const rawY = Math.max(0, Math.min(box.height / z - 40, startY + (ev.clientY - e.clientY) / z));
+    // 吸附只影响当前拖动的这个节点，别的节点保持原位。
+    const snapped = moved
+      ? snapNode(el.dataset.id, rawX, rawY, el.offsetWidth || NODE_W, el.offsetHeight || 120)
+      : { x: rawX, y: rawY };
+    el.style.left = Math.round(snapped.x) + 'px';
+    el.style.top = Math.round(snapped.y) + 'px';
+    if (node) { node.x = Math.round(snapped.x); node.y = Math.round(snapped.y); }
     drawWires();
   };
   const up = () => {
     el.classList.remove('dragging');
     document.body.classList.remove('node-dragging');
+    clearGuides();
     window.removeEventListener('pointermove', move);
     window.removeEventListener('pointerup', up);
     window.removeEventListener('pointercancel', up);

@@ -266,6 +266,11 @@ body.node-dragging *{cursor:grabbing!important;user-select:none!important}
 svg.wire{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 svg.wire path{fill:none;stroke:#D6C9B6;stroke-width:1.5;stroke-dasharray:5 5}
 svg.wire circle{fill:var(--zhu)}
+/* 拖动吸附参考线：只在拖动时出现，松手即消失。 */
+.guide{position:absolute;pointer-events:none;z-index:3;opacity:0;transition:opacity .1s}
+.guide.on{opacity:1}
+.guide.v{top:0;bottom:0;width:0;border-left:1px dashed rgba(179,58,43,.55)}
+.guide.h{left:0;right:0;height:0;border-top:1px dashed rgba(179,58,43,.55)}
 .drag-tip{position:sticky;left:14px;bottom:10px;display:inline-block;margin:0 0 8px 14px;
   padding:4px 9px;border-radius:999px;background:rgba(251,247,239,.92);
   font-size:10.5px;color:var(--ink-4);pointer-events:none}
