@@ -20,6 +20,7 @@
     <a href="#" data-view="work">工作台</a>
     <a href="#" data-view="gallery">图集</a>
     <a href="#" data-view="batch">批量</a>
+    <a href="#" data-view="atlas">图鉴</a>
     <a href="#" data-view="motifs">母题库</a>
     <a href="#" data-view="orders">来样单</a>
     <a href="#" data-view="history">三百年</a>
@@ -282,6 +283,24 @@
   </div>
 </section>
 
+<!-- ============ 预设图鉴 ============ -->
+<section class="view" id="view-atlas">
+  <div class="page">
+    <header class="page-head">
+      <div><p class="kicker">PRESET ATLAS</p><h1>预设图鉴</h1>
+        <p class="sub">把 288 张预设摊开看：每个品类的机位、光位、构图白模，加上背景与纹样。点任意一张，直接套进工作台。</p></div>
+      <button class="tbtn" id="btnAtlasWork">去工作台</button>
+    </header>
+
+    <div class="atlas-bar">
+      <div class="atlas-tabs" id="atlasTabs"></div>
+      <div class="atlas-cats" id="atlasCats"></div>
+      <div class="atlas-count" id="atlasCount"></div>
+    </div>
+    <div class="atlas-grid" id="atlasGrid"></div>
+  </div>
+</section>
+
 <!-- ============ 母题库 ============ -->
 <section class="view" id="view-motifs">
   <div class="page">
@@ -321,8 +340,10 @@
           <b>SKU 列表</b>
           <span id="batchCount">0 / 10</span>
           <button class="mini" id="btnBatchFill">填示例</button>
+          <button class="mini" id="btnBatchSplit">每类各一</button>
           <button class="mini" id="btnBatchClear">清空</button>
         </div>
+        <p class="hint" style="margin:0 14px 4px">每行可单独选品类与主体；不选则沿用右侧当前模板。只覆盖主体与品类，构图 / 机位 / 光位 / 卖点仍走同一套模板。</p>
         <div class="batch-rows" id="batchRows"></div>
       </section>
 

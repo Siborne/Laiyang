@@ -388,47 +388,90 @@ def _start_job(handler, data):
 
 
 def _start_batch(handler, data):
-    """批量模式：同一套槽位模板，一次跑多个 SKU。
+    """批量模式：一套基础模板，一次跑多个 SKU，每个 SKU 可覆盖自己的模板。
 
     每个 SKU 仍然是一次完整的 _run_order，各自存档、各自出目录，
     这样单张重出、导出 ZIP、图集历史都能沿用现有逻辑。
     进度按「第几个 SKU / 每个 SKU 第几张」两层汇总成一个总数。
+
+    items 支持两种写法：
+      ["SKU-001", ...]                         纯 SKU 字符串，全部用基础模板
+      [{"sku": "SKU-001", "overrides": {...}}] 逐 SKU 覆盖主体 / 品类 / 槽位等
+    覆盖只允许白名单字段，避免前端误传把 provider 之类的全局配置改掉。
     """
-    skus = [s for s in (data.get("skus") or []) if str(s).strip()]
-    skus = [str(s).strip()[:40] for s in skus][:50]
-    if not skus:
+    raw = data.get("items")
+    if not raw:
+        raw = data.get("skus") or []
+    entries = []
+    for it in raw:
+        if isinstance(it, dict):
+            sku = str(it.get("sku") or "").strip()
+            over = it.get("overrides") or {}
+            entries.append((sku, over if isinstance(over, dict) else {}))
+        else:
+            entries.append((str(it).strip(), {}))
+    entries = [(s[:40], o) for s, o in entries if s][:50]
+    if not entries:
         raise ValueError("批量模式至少需要一个 SKU")
+
     slots = data.get("slots") or figures.DEFAULT_SLOTS
-    per = len(slots)
-    total = per * len(skus)
+    # 每个 SKU 的构图数可能被覆盖，先按最坏情况估总量，运行时再校正。
+    total = sum(len(o.get("slots") or slots) for _, o in entries)
     job_id = _job_new(total)
+
+    OVERRIDE_KEYS = (
+        "category", "subject_path", "slots", "selling_points", "light", "camera",
+        "bg", "ratio", "narrative", "motif_name", "motif_path", "user_prompt",
+        "slot_refs", "camera_refs", "light_refs", "bg_refs", "motif_refs",
+    )
 
     def run():
         orders, failed = [], []
         base = dict(data)
         base.pop("skus", None)
+        base.pop("items", None)
+        done = 0
 
-        def progress(i):
-            def cb(done, _total, label):
-                # 把「第 i 个 SKU 的第 done 张」换算成全局进度。
-                _job_update(job_id, done=i * per + done, total=total,
-                            label="%s · %s" % (skus[min(i, len(skus) - 1)], label))
-            return cb
+        def cat_points(key):
+            for c in pipeline.CATEGORIES:
+                if c["key"] == key:
+                    return c.get("points") or []
+            return []
 
-        for i, sku in enumerate(skus):
+        for sku, over in entries:
             payload = dict(base, sku=sku)
+            for k in OVERRIDE_KEYS:
+                if k in over and over[k] not in (None, ""):
+                    payload[k] = over[k]
+            # 只换了品类、没换卖点时，基础模板的卖点属于别的品类，
+            # 会被诚信校验判成「新增承诺」直接拦掉。这里换成新品类自己的卖点。
+            if over.get("category") and "selling_points" not in over:
+                pts = cat_points(over["category"])
+                if pts:
+                    payload["selling_points"] = pts[:2]
+            per = len(payload.get("slots") or slots)
+            label_of = sku
+
+            def cb(n, _t, label, base_done=done, who=label_of):
+                # 把「当前 SKU 的第 n 张」换算成全局进度。
+                _job_update(job_id, done=base_done + n, total=total,
+                            label="%s · %s" % (who, label))
+
             try:
-                result = handler._run_order(payload, progress=progress(i))
+                result = handler._run_order(payload, progress=cb)
                 if result.get("items"):
                     orders.append({"sku": sku, "id": result.get("id"),
                                    "items": result.get("items") or [],
-                                   "errors": result.get("errors") or []})
+                                   "errors": result.get("errors") or [],
+                                   "category": payload.get("category"),
+                                   "subject_path": payload.get("subject_path")})
                 else:
                     first = (result.get("errors") or [{}])[0]
                     failed.append({"sku": sku, "error": first.get("error") or "没有产出图"})
             except Exception as e:
                 failed.append({"sku": sku, "error": str(e)})
-            _job_update(job_id, done=(i + 1) * per, total=total)
+            done += per
+            _job_update(job_id, done=done, total=total)
 
         if not orders:
             first = failed[0] if failed else {"sku": "", "error": "批量任务没有产出任何图"}

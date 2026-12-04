@@ -47,6 +47,7 @@ const S = {
   zoom: 1,
   rails: { left: 330, right: 300 },
   batch: Array(10).fill(''),
+  batchOver: {},
   batchJob: null,
   batchResult: null,
   batchBusy: false,
@@ -1325,6 +1326,7 @@ function setView(v) {
   if (v === 'work') requestAnimationFrame(() => { renderNodes(); drawWires(); });
   if (v === 'library') renderLibrary();
   if (v === 'batch') renderBatch();
+  if (v === 'atlas') renderAtlas();
 }
 
 /* ---------------- 编排连线 ---------------- */
@@ -1430,15 +1432,35 @@ function bind() {
   on('#btnZoomReset', () => setZoom(1));
   on('#btnGoWork', () => setView('work'));
   on('#btnBatchGoWork', () => setView('work'));
+  on('#btnAtlasWork', () => setView('work'));
   on('#btnBatchRun', runBatch);
   on('#btnBatchFill', () => {
     S.batch = Array.from({ length: BATCH_ROWS }, (_, i) =>
       'LAIYANG-' + String(i + 1).padStart(3, '0'));
+    S.batchOver = {};
     saveBatch();
     renderBatch();
   });
+  // 每个品类各来一个 SKU，并自动带上该品类的首个主体。
+  on('#btnBatchSplit', () => {
+    const cats = (S.state || {}).categories || [];
+    const skus = Array(BATCH_ROWS).fill('');
+    const over = {};
+    cats.slice(0, BATCH_ROWS).forEach((c, i) => {
+      skus[i] = 'LAIYANG-' + c.key.toUpperCase() + '-01';
+      const first = (c.subjects || [])[0];
+      over[i] = { category: c.key };
+      if (first) over[i].subject_path = first.rel;
+    });
+    S.batch = skus;
+    S.batchOver = over;
+    saveBatch();
+    renderBatch();
+    toast('已按 5 个品类各填 1 个 SKU');
+  });
   on('#btnBatchClear', () => {
     S.batch = Array(BATCH_ROWS).fill('');
+    S.batchOver = {};
     S.batchResult = null;
     S.batchJob = null;
     saveBatch();
@@ -1855,10 +1877,17 @@ function batchSkus() {
   return S.batch;
 }
 
+// 逐 SKU 覆盖：下标与 SKU 行一一对应，只允许覆盖品类与主体。
+function batchOverrides() {
+  if (!S.batchOver || typeof S.batchOver !== 'object') S.batchOver = {};
+  return S.batchOver;
+}
+
 function saveBatch() {
   try {
     localStorage.setItem(BATCH_KEY, JSON.stringify({
       skus: batchSkus(),
+      overrides: batchOverrides(),
       result: S.batchResult || null,
     }));
   } catch (_) {}
@@ -1868,6 +1897,7 @@ function loadBatch() {
   try {
     const v = JSON.parse(localStorage.getItem(BATCH_KEY) || 'null');
     if (v && Array.isArray(v.skus)) S.batch = v.skus.slice(0, BATCH_ROWS);
+    if (v && v.overrides && typeof v.overrides === 'object') S.batchOver = v.overrides;
     if (v && v.result) S.batchResult = v.result;
   } catch (_) {}
 }
@@ -1880,13 +1910,30 @@ function renderBatch() {
 
   const box = $('#batchRows');
   if (box) {
-    box.innerHTML = rows.map((v, i) => `
+    const cats = (S.state || {}).categories || [];
+    box.innerHTML = rows.map((v, i) => {
+      const ov = batchOverrides()[i] || {};
+      const ovCat = ov.category || '';
+      const catObj = cats.find(c => c.key === ovCat);
+      const subjOpts = catObj ? (catObj.subjects || []) : [];
+      return `
       <div class="batch-row">
         <span class="no">${String(i + 1).padStart(2, '0')}</span>
         <input data-i="${i}" value="${esc(v || '')}" maxlength="40"
                placeholder="${i === 0 ? '例如 LAIYANG-001' : '留空则不生成'}">
+        <select class="cat-sel ${ovCat ? 'over' : ''}" data-cat="${i}"
+                title="这一行单独用哪个品类（不选则用当前模板）">
+          <option value="">沿用模板</option>
+          ${cats.map(c => `<option value="${esc(c.key)}" ${c.key === ovCat ? 'selected' : ''}>${esc(c.label)}</option>`).join('')}
+        </select>
+        <select class="subj-sel ${ov.subject_path ? 'over' : ''}" data-subj="${i}"
+                title="这一行单独用哪个主体（需先选品类）" ${catObj ? '' : 'disabled'}>
+          <option value="">${catObj ? '品类首个主体' : '先选品类'}</option>
+          ${subjOpts.map(s => `<option value="${esc(s.rel)}" ${s.rel === ov.subject_path ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}
+        </select>
         <button class="rm" data-rm="${i}" title="清空这一行">×</button>
-      </div>`).join('');
+      </div>`;
+    }).join('');
     $$('#batchRows input').forEach(inp => {
       inp.oninput = e => {
         rows[Number(e.target.dataset.i)] = e.target.value;
@@ -1894,9 +1941,31 @@ function renderBatch() {
         saveBatch();
       };
     });
+    $$('#batchRows .cat-sel').forEach(sel => {
+      sel.onchange = e => {
+        const i = Number(e.target.dataset.cat);
+        const ov = batchOverrides();
+        if (e.target.value) ov[i] = { category: e.target.value };
+        else delete ov[i];
+        saveBatch();
+        renderBatch();
+      };
+    });
+    $$('#batchRows .subj-sel').forEach(sel => {
+      sel.onchange = e => {
+        const i = Number(e.target.dataset.subj);
+        const ov = batchOverrides();
+        ov[i] = Object.assign({}, ov[i] || {}, { subject_path: e.target.value || '' });
+        if (!e.target.value) delete ov[i].subject_path;
+        if (!Object.keys(ov[i]).length) delete ov[i];
+        saveBatch();
+        renderBatch();
+      };
+    });
     $$('#batchRows .rm').forEach(b => {
       b.onclick = () => {
         rows[Number(b.dataset.rm)] = '';
+        delete batchOverrides()[Number(b.dataset.rm)];
         saveBatch();
         renderBatch();
       };
@@ -1988,23 +2057,35 @@ async function exportOrder(id) {
 
 async function runBatch() {
   if (S.batchBusy) return;
-  const skus = batchSkus().map(s => (s || '').trim()).filter(Boolean);
-  if (!skus.length) return toast('至少填一个 SKU', 'err');
-  if (!S.subject) return toast('请先在工作台选好商品主体', 'err');
+  // 按行收集：保留行号，才能把 overrides 对上；空行跳过。
   if (!S.slots.size) return toast('请至少选一个构图', 'err');
+  const over = batchOverrides();
+  const rows = [];
+  batchSkus().forEach((v, i) => {
+    const sku = (v || '').trim();
+    if (!sku) return;
+    const ov = over[i] || {};
+    rows.push({ sku, ov, i });
+  });
+  if (!rows.length) return toast('至少填一个 SKU', 'err');
+  // 主体可以来自模板，也可以来自某一行的覆盖；两者都没有才拦。
+  const anySubject = !!S.subject || rows.some(r => r.ov.subject_path);
+  if (!anySubject) return toast('请先在工作台选好商品主体，或给每行指定主体', 'err');
 
   S.batchBusy = true;
   S.batchResult = null;
-  S.batchJob = { state: 'running', done: 0, total: skus.length * S.slots.size, label: '准备中' };
+  S.batchJob = { state: 'running', done: 0, total: rows.length * S.slots.size, label: '准备中' };
   $('#btnBatchRun').disabled = true;
   $('#batchStatus').className = 'status';
-  $('#batchStatus').textContent = '已提交 ' + skus.length + ' 个 SKU';
+  $('#batchStatus').textContent = '已提交 ' + rows.length + ' 个 SKU';
   renderBatchProgress();
   saveBatch();
 
   try {
     const { id } = await api('/api/batch', {
-      skus,
+      // 逐 SKU 覆盖：只有选了品类 / 主体的行才带 overrides。
+      items: rows.map(r => (Object.keys(r.ov).length
+        ? { sku: r.sku, overrides: r.ov } : { sku: r.sku })),
       category: S.cat,
       subject_path: S.subject,
       slots: [...S.slots],
@@ -2069,6 +2150,123 @@ async function pollBatch(id) {
   }
   S.batchBusy = false;
   $('#btnBatchRun').disabled = false;
+}
+
+/* ---------------- 预设图鉴 ---------------- */
+// 把素材库按「类型 × 品类」全部摊开：一屏看完 288 张预设，
+// 点任意一张直接套用到工作台，不用先猜哪个弹窗里有图。
+const ATLAS_TABS = [
+  { id: 'camera', label: '机位' },
+  { id: 'light', label: '光位' },
+  { id: 'slot', label: '构图' },
+  { id: 'bg', label: '背景' },
+  { id: 'motif', label: '纹样' },
+  { id: 'subject', label: '商品' },
+];
+let atlasTab = 'camera';
+let atlasCat = 'all';
+
+function atlasItems() {
+  const L = lib();
+  const cats = (S.state || {}).categories || [];
+  const catLabel = k => (cats.find(c => c.key === k) || {}).label || k;
+  const want = atlasCat === 'all' ? null : atlasCat;
+
+  // 机位 / 光位 / 构图：每个品类各一套，全部列出来。
+  if (['camera', 'light', 'slot'].includes(atlasTab)) {
+    const src = atlasTab === 'camera' ? L.cameras : atlasTab === 'light' ? L.lights : L.slots;
+    const out = [];
+    cats.forEach(c => {
+      if (want && c.key !== want) return;
+      (src || []).forEach(it => {
+        const rel = (it.presets || {})[c.key] || it.rel;
+        if (!rel) return;
+        out.push({ key: it.key, label: it.label, rel, url: imgUrl(rel),
+                   meta: catLabel(c.key), cat: c.key, kind: atlasTab });
+      });
+    });
+    return out;
+  }
+  if (atlasTab === 'bg') {
+    return (L.backgrounds || []).map(b => ({
+      key: b.key, label: b.label, rel: b.rel, url: b.url, meta: b.group || '背景', kind: 'bg',
+    }));
+  }
+  if (atlasTab === 'motif') {
+    return (L.motifs || []).map(m => ({
+      key: m.key, label: m.label, rel: m.rel, url: m.url, meta: '岭南母题', kind: 'motif',
+    }));
+  }
+  const out = [];
+  cats.forEach(c => {
+    if (want && c.key !== want) return;
+    (c.subjects || []).forEach(s => out.push({
+      key: s.rel, label: s.label, rel: s.rel, url: imgUrl(s.rel),
+      meta: c.label, cat: c.key, kind: 'subject',
+    }));
+  });
+  return out;
+}
+
+function renderAtlas() {
+  const tabs = $('#atlasTabs');
+  if (!tabs) return;
+  tabs.innerHTML = ATLAS_TABS.map(t =>
+    `<button data-t="${t.id}" class="${atlasTab === t.id ? 'on' : ''}">${t.label}</button>`).join('');
+  $$('#atlasTabs button').forEach(b => b.onclick = () => {
+    atlasTab = b.dataset.t;
+    atlasCat = 'all';
+    renderAtlas();
+  });
+
+  const catBox = $('#atlasCats');
+  const showCats = ['camera', 'light', 'slot', 'subject'].includes(atlasTab);
+  catBox.style.display = showCats ? '' : 'none';
+  if (showCats) {
+    const cats = (S.state || {}).categories || [];
+    catBox.innerHTML = [{ key: 'all', label: '全部' }, ...cats]
+      .map(c => `<button data-c="${esc(c.key)}" class="${atlasCat === c.key ? 'on' : ''}">${esc(c.label)}</button>`)
+      .join('');
+    $$('#atlasCats button').forEach(b => b.onclick = () => { atlasCat = b.dataset.c; renderAtlas(); });
+  }
+
+  const items = atlasItems();
+  const count = $('#atlasCount');
+  if (count) count.textContent = items.length + ' 张';
+  const grid = $('#atlasGrid');
+  grid.innerHTML = items.map(it => `
+    <button class="atlas-card" data-kind="${esc(it.kind)}" data-key="${esc(it.key)}"
+            data-cat="${esc(it.cat || '')}" title="套用到工作台">
+      <span class="ac-img"><img src="${it.url}" alt="${esc(it.label)}" loading="lazy"></span>
+      <span class="ac-tx"><b>${esc(it.label)}</b><small>${esc(it.meta)}</small></span>
+    </button>`).join('') || '<div class="pv-empty">这一类还没有预设图</div>';
+
+  $$('#atlasGrid .atlas-card').forEach(b => b.onclick = () => {
+    applyAtlas(b.dataset.kind, b.dataset.key, b.dataset.cat);
+  });
+}
+
+// 点图鉴卡片 = 套用到工作台对应槽位，并切过去，形成「看图选素材」的闭环。
+function applyAtlas(kind, key, cat) {
+  if (kind === 'subject') {
+    const c = ((S.state || {}).categories || []).find(x => x.key === cat);
+    if (c) { S.cat = c.key; S.subject = key; }
+  } else if (kind === 'camera') {
+    S.cat = cat || S.cat; S.camera = key; delete S.cameraRefs[key];
+  } else if (kind === 'light') {
+    S.cat = cat || S.cat; S.light = key; delete S.lightRefs[key];
+  } else if (kind === 'slot') {
+    S.cat = cat || S.cat; S.slots.add(key); S.activeSlot = key;
+  } else if (kind === 'bg') {
+    S.bg = key; delete S.bgRefs[key];
+  } else if (kind === 'motif') {
+    S.motif = key; S.motifPath = '';
+  }
+  renderCats(); renderSubject(); renderSlots(); renderMotifs();
+  renderLibSlots(); paintSummary(); renderNodes(); auditSoon();
+  saveCache();
+  setView('work');
+  toast('已套用「' + (ATLAS_TABS.find(t => t.id === kind)?.label || '') + '」并进入工作台');
 }
 
 boot();

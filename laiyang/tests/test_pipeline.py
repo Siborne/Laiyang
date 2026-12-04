@@ -329,6 +329,36 @@ class ApiTests(unittest.TestCase):
         body = json.loads(cm.exception.read().decode("utf-8"))
         self.assertIn("SKU", body["error"])
 
+    def test_batch_per_sku_overrides(self):
+        """逐 SKU 覆盖品类 / 主体；换品类时卖点自动换成新品类自己的。"""
+        st = self.get("/api/state")
+        cats = {c["key"]: c for c in st["categories"]}
+        cer, app = cats["ceramic"], cats["apparel"]
+        job = self.post("/api/batch", {
+            "items": [
+                {"sku": "MIX-CER", "overrides": {
+                    "category": "ceramic", "subject_path": cer["subjects"][0]["rel"]}},
+                {"sku": "MIX-APP", "overrides": {
+                    "category": "apparel", "subject_path": app["subjects"][0]["rel"]}},
+            ],
+            # 基础模板是陶瓷的卖点；服饰那一单不能因此被诚信校验拦掉。
+            "category": "ceramic", "subject_path": cer["subjects"][0]["rel"],
+            "slots": ["hero"], "selling_points": cer["points"][:1],
+            "provider": "mock", "bg": "studio-white"})
+        self.assertEqual(job["total"], 2)
+        for _ in range(120):
+            st2 = self.get("/api/jobs/" + job["id"])
+            if st2["state"] in ("done", "error"):
+                break
+            time.sleep(0.5)
+        self.assertEqual(st2["state"], "done")
+        orders = {o["sku"]: o for o in st2["result"]["orders"]}
+        self.assertEqual(set(orders), {"MIX-CER", "MIX-APP"})
+        self.assertEqual(orders["MIX-CER"]["category"], "ceramic")
+        self.assertEqual(orders["MIX-APP"]["category"], "apparel")
+        self.assertEqual(orders["MIX-APP"]["subject_path"], app["subjects"][0]["rel"])
+        self.assertFalse(st2["result"]["failed"])
+
     def test_config_hides_api_key(self):
         """配置接口不能回传密钥明文，只能告诉前端「填没填」。"""
         cfg = self.get("/api/config")
