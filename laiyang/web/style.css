@@ -53,6 +53,7 @@ img{display:block}
 .view.on{display:block}
 .stage{display:grid;grid-template-columns:330px minmax(0,1fr) 300px;gap:14px;
   padding:14px 18px 18px;height:calc(100vh - 60px);min-height:620px;align-items:stretch}
+.stage>*{min-width:0}
 .rail{display:flex;flex-direction:column;gap:12px;min-height:0;overflow:auto;padding-right:2px;height:100%}
 .rail::-webkit-scrollbar{width:6px}
 .rail::-webkit-scrollbar-thumb{background:#DCD3C4;border-radius:3px}
@@ -205,13 +206,14 @@ textarea#userPrompt:focus{outline:none;border-color:var(--zhu);box-shadow:0 0 0 
 .tabs button{border:none;background:none;font-size:12px;color:var(--ink-2);padding:5px 15px;border-radius:999px}
 .tabs button.on{background:#fff;color:var(--ink);box-shadow:0 1px 3px rgba(27,25,23,.1);font-weight:600}
 .c-tools{margin-left:auto;display:flex;gap:6px}
+.c-hint{font-size:10.5px;color:var(--ink-4);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tbtn{border:1px solid var(--line);background:#fff;border-radius:999px;font-size:11.5px;
   color:var(--ink-2);padding:6px 12px;transition:.15s;white-space:nowrap}
 .tbtn:hover{border-color:var(--ink-4);color:var(--ink)}
 
 .board{flex:1;min-height:0;position:relative;overflow:auto;
   background-image:radial-gradient(circle,#D9CFBF 1px,transparent 1px);background-size:22px 22px}
-.nodes{position:absolute;inset:0;min-width:840px;min-height:600px}
+.nodes{position:absolute;left:0;top:0;min-height:600px}
 .node{position:absolute;width:214px;background:#fff;border:1px solid var(--line);border-radius:var(--r-md);
   padding:8px;box-shadow:var(--sh);cursor:grab;touch-action:none;user-select:none}
 .node.dragging{cursor:grabbing;box-shadow:var(--sh-2);z-index:20}
@@ -243,11 +245,19 @@ textarea#userPrompt:focus{outline:none;border-color:var(--zhu);box-shadow:0 0 0 
 svg.wire{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 svg.wire path{fill:none;stroke:#D6C9B6;stroke-width:1.5;stroke-dasharray:5 5}
 svg.wire circle{fill:var(--zhu)}
-.drag-tip{position:absolute;left:14px;bottom:12px;font-size:10.5px;color:var(--ink-4);pointer-events:none}
+.drag-tip{position:sticky;left:14px;bottom:10px;display:inline-block;margin:0 0 8px 14px;
+  padding:4px 9px;border-radius:999px;background:rgba(251,247,239,.92);
+  font-size:10.5px;color:var(--ink-4);pointer-events:none}
 .board-tools{position:absolute;right:12px;top:12px;display:flex;gap:5px;z-index:5}
 .bt{font-size:11px;color:var(--ink-2);background:#fff;border:1px solid var(--line);border-radius:999px;
   padding:5px 11px;box-shadow:var(--sh)}
 .bt:hover{border-color:var(--ink-4);color:var(--ink)}
+.add-menu{display:none;position:absolute;right:0;top:30px;min-width:128px;background:#fff;
+  border:1px solid var(--line);border-radius:8px;box-shadow:var(--sh-2);padding:4px;z-index:12}
+.add-menu.on{display:block}
+.add-menu button{display:block;width:100%;text-align:left;border:none;background:none;
+  font-size:12px;color:var(--ink-2);padding:7px 10px;border-radius:5px}
+.add-menu button:hover{background:#F7F1E4;color:var(--ink)}
 
 /* ---------- 图集 ---------- */
 
@@ -261,12 +271,13 @@ svg.wire circle{fill:var(--zhu)}
 .lib-hero .sub{font-size:12.5px;color:var(--ink-3);line-height:1.7;max-width:640px}
 .lib-hero .lib-go{width:auto;flex:0 0 auto;padding:12px 22px;font-size:14px;
   letter-spacing:2px;white-space:nowrap}
-.lib-cats{display:flex;flex-wrap:wrap;gap:6px;padding:16px 0 0}
+.lib-cats{display:flex;flex-wrap:wrap;gap:6px;padding:0 0 14px}
+.lib-cats:empty{display:none}
 .lib-cat{font-size:12px;color:var(--ink-2);background:#fff;border:1px solid var(--line);
   border-radius:999px;padding:6px 14px}
 .lib-cat.on{background:var(--ink);border-color:var(--ink);color:#FBF7EF}
 .lib-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;
-  padding:14px 0 12px;border-bottom:1px solid var(--line-2);margin-bottom:16px}
+  padding:16px 0 12px;border-bottom:1px solid var(--line-2);margin-bottom:14px}
 .lib-tabs{display:flex;gap:4px;overflow:auto;scrollbar-width:none}
 .lib-tabs::-webkit-scrollbar{display:none}
 .lib-tabs button{font-size:13px;color:var(--ink-2);background:none;border:none;
@@ -498,11 +509,13 @@ svg.wire circle{fill:var(--zhu)}
 }
 @media(max-width:1100px){
   .stage{grid-template-columns:1fr 1fr;grid-template-areas:"canvas canvas" "left right";align-items:start;height:auto;min-height:0}
-  .canvas{grid-area:canvas;min-height:460px;height:auto}
+  .canvas{grid-area:canvas;min-height:460px;height:auto;overflow:visible}
   .rail:first-child{grid-area:left}
   .rail.right{grid-area:right}
   .rail{overflow:visible;height:auto}
-  .nodes{position:static;min-width:0;min-height:0;display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:16px}
+  .board{overflow:visible;min-height:0}
+  .nodes{position:static;width:auto!important;height:auto!important;min-width:0;min-height:0;
+    display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:56px 16px 16px}
   .node{position:static;width:auto;cursor:default}
   .node .n-title,.node{cursor:default}
   svg.wire,.drag-tip{display:none}
@@ -518,7 +531,7 @@ svg.wire circle{fill:var(--zhu)}
   .nav-extra{display:none}
   .nav a{padding:6px 9px;font-size:12px}
   .latin{display:none}
-  .stage{grid-template-columns:1fr;grid-template-areas:"left" "canvas" "right";padding:9px}
+  .stage{grid-template-columns:minmax(0,1fr);grid-template-areas:"left" "canvas" "right";padding:9px}
   .nodes{grid-template-columns:1fr}
   .gallery,.gallery.big{grid-template-columns:1fr}
   .page{padding:22px 14px 50px}
@@ -531,6 +544,8 @@ svg.wire circle{fill:var(--zhu)}
     border-left:none;border-right:none;border-bottom:none;padding:9px 14px calc(9px + env(safe-area-inset-bottom));
     display:grid;grid-template-columns:1fr 130px;gap:10px;align-items:center;
     box-shadow:0 -6px 24px rgba(27,25,23,.12)}
+  /* 固定底栏会盖住侧栏最后一张卡，给页面留出等高的滚动余量。 */
+  #view-work{padding-bottom:104px}
   .cta .lead{margin:0;font-size:10px}
   .cta .status{grid-column:1/-1;margin:0;min-height:0}
   .cta .primary{padding:10px;font-size:14px;letter-spacing:4px}

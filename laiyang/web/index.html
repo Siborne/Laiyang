@@ -43,17 +43,17 @@
       </div>
       <button class="primary lib-go" id="btnGoWork">进入工作台 →</button>
     </header>
-    <div class="lib-cats" id="libCats"></div>
     <div class="lib-bar">
       <div class="lib-tabs" id="libTabs"></div>
       <div class="lib-count" id="libCount"></div>
     </div>
+    <div class="lib-cats" id="libCats"></div>
     <div class="lib-grid" id="libGrid"></div>
   </div>
 </section>
 
 <!-- ============ 递样台 ============ -->
-<section class="view on" id="view-work">
+<section class="view" id="view-work">
   <div class="stage">
     <aside class="rail">
       <section class="group">
@@ -72,9 +72,8 @@
             <b id="subjectName">—</b>
             <small id="subjectMeta">—</small>
           </div>
-          <button class="x" id="btnDemo" title="使用演示资产">↺</button>
+          <button class="mini" id="btnPickSubject" title="从素材库选择">选择</button>
         </div>
-        <div class="subj-lib" id="subjectLib"></div>
         <p class="hint" id="cutHint">商品本体像素被锁定，此后只生成背景与光影。</p>
         <div class="mini-kv"><span>主体尺寸</span><b id="subjectSize">—</b></div>
       </section>
@@ -123,6 +122,7 @@
           <button class="on" data-tab="board">编排</button>
           <button data-tab="gallery">图集</button>
         </div>
+        <span class="c-hint">节点跟着左侧选择走 · 取消选择即消失 · 可拖动</span>
         <div class="c-tools">
           <button class="tbtn" id="btnExport">整包导出</button>
           <button class="tbtn" id="btnFocus">专注</button>
@@ -134,10 +134,10 @@
         <div class="nodes" id="nodes"></div>
         <div class="board-tools">
           <button class="bt" id="btnAddNode" title="添加参考节点">＋ 节点</button>
+          <div class="add-menu" id="addMenu"></div>
           <button class="bt" id="btnFoldAll" title="折叠/展开全部节点">折叠</button>
           <button class="bt" id="btnTidy" title="重新排列">整理</button>
         </div>
-        <div class="drag-tip">拖节点自由编排 · 右键删除 · 连线自动随动</div>
       </div>
 
       <div class="gallery-wrap" id="galleryWrap">
@@ -355,6 +355,7 @@
       </div>
       <div class="picker-act">
         <button class="mini" id="pickUpload">上传自己的</button>
+        <button class="mini" id="pickClear">清除此项</button>
         <button class="picker-x" id="pickClose" aria-label="关闭">×</button>
       </div>
     </header>

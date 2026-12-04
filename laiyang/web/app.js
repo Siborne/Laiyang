@@ -147,23 +147,11 @@ function pickCategory(key, silent) {
 
 function renderSubject() {
   const subj = curSubject();
-  const c = curCat();
-  $('#subjectName').textContent = subj ? subj.label : (c?.subject || '未选择主体');
+  $('#subjectName').textContent = subj ? subj.label : '未选择主体';
   $('#subjectMeta').textContent = subj ? (subj.alpha ? '透明通道已锁定 · 原始像素' : '无透明通道 · 不能发样') : '请上传商品照';
   $('#thumb').src = subj ? imgUrl(subj.rel) : '';
   $('#thumb').classList.toggle('empty', !subj);
   $('#subjectSize').textContent = subj ? subj.size[0] + '×' + subj.size[1] : '—';
-  const box = $('#subjectLib');
-  box.innerHTML = (c?.subjects || []).map(s =>
-    `<button class="subj-thumb ${s.rel === S.subject ? 'on' : ''}" data-rel="${esc(s.rel)}" title="${esc(s.label)}">
-       <img src="${imgUrl(s.rel)}" alt="${esc(s.label)}"><span>${esc(s.label)}</span>
-       ${s.alpha ? '' : '<i class="warn-dot" title="缺少透明通道"></i>'}
-     </button>`).join('');
-  $$('.subj-thumb', box).forEach(b => b.onclick = () => {
-    S.subject = b.dataset.rel;
-    renderSubject();
-    auditSoon();
-  });
   $('#cutHint').textContent = subj
     ? '商品本体像素已锁定；后续只生成背景、光影与融合层。'
     : '请先上传一张商品照并完成抠像。';
@@ -208,11 +196,6 @@ function renderSlots() {
   renderNodes();
 }
 
-function activeSlot() {
-  const first = (S.state.slots || []).find(s => S.slots.has(s.key));
-  return S.activeSlot && S.slots.has(S.activeSlot) ? S.activeSlot : (first ? first.key : null);
-}
-
 /* ---------------- 叙事 / 机位 / 光位 ---------------- */
 function renderNarratives() {
   const list = S.state.narratives || [];
@@ -249,13 +232,17 @@ function libSlots() {
       custom: S.bgRefs[S.bg], note: '决定环境与台面' },
     { kind: 'motif', label: '纹样', key: S.motif, item: findIn(L.motifs, S.motif),
       custom: S.motifPath, note: '只叠背景层' },
+    { kind: 'slot', label: '构图', key: '', item: {},
+      custom: '', note: '可多选', count: S.slots.size },
   ];
 }
 
 function renderLibSlots() {
   $('#libSlots').innerHTML = libSlots().map(s => {
     const rel = s.custom || s.item.rel;
-    const name = s.key ? (s.item.label || s.key) : '未选择';
+    const name = s.kind === 'slot'
+      ? (s.count ? '已选 ' + s.count + ' 个' : '未选择')
+      : s.key ? (s.item.label || s.key) : '未选择';
     return `<button class="lib-slot" data-kind="${s.kind}" aria-pressed="${!!s.key}">
       <span class="ls-img">${rel ? `<img src="${imgUrl(rel)}" alt="${esc(name)}">` : '<i>＋</i>'}</span>
       <span class="ls-tx"><b>${esc(s.label)}</b><small>${esc(name)}</small></span>
@@ -266,11 +253,12 @@ function renderLibSlots() {
 }
 
 const PICK_META = {
+  subject: { title: '选择商品', sub: '预设商品都已抠好透明通道，点一张直接套用' },
   camera: { title: '选择机位', sub: '姿势库的对应物：决定从哪个角度拍商品' },
   light: { title: '选择光位', sub: '决定主光方向、软硬与背景明暗' },
   bg: { title: '选择背景', sub: '环境空镜，可替换，不影响商品像素' },
   motif: { title: '选择纹样', sub: '文化母题，只作为背景纹理出现' },
-  slot: { title: '选择构图', sub: '决定商品在画面中的位置与占比' },
+  slot: { title: '选择构图', sub: '可多选：点一张加一个图位节点，再点一次取消' },
 };
 
 function openPicker(kind) {
@@ -281,6 +269,8 @@ function openPicker(kind) {
   const L = lib();
   const tabs = kind === 'bg'
     ? ['全部', ...Object.keys(L.background_groups || {})]
+    : kind === 'subject'
+    ? ['全部', ...(S.state?.categories || []).map(c => c.label)]
     : [];
   S.pickTab = '全部';
   $('#pickTabs').innerHTML = tabs.map(t =>
@@ -290,7 +280,8 @@ function openPicker(kind) {
     $$('#pickTabs button').forEach(x => x.setAttribute('aria-pressed', x === b));
     paintPicker();
   });
-  $('#pickUpload').style.display = (kind === 'motif' || kind === 'slot') ? 'none' : '';
+  $('#pickUpload').style.display = (kind === 'motif' || kind === 'slot' || kind === 'subject') ? 'none' : '';
+  $('#pickClear').style.display = (kind === 'subject' || kind === 'slot') ? 'none' : '';
   paintPicker();
   $('#picker').classList.add('on');
 }
@@ -299,17 +290,29 @@ function paintPicker() {
   const kind = S.pickKind;
   const L = lib();
   let items = [];
-  if (kind === 'camera') items = L.cameras;
+  if (kind === 'subject') {
+    const cats = S.state?.categories || [];
+    const want = S.pickTab === '全部' ? null
+      : (cats.find(c => c.label === S.pickTab) || {}).key;
+    cats.forEach(c => {
+      if (want && c.key !== want) return;
+      (c.subjects || []).forEach(s => items.push({
+        key: s.rel, label: s.label, url: imgUrl(s.rel), meta: c.label,
+      }));
+    });
+  }
+  else if (kind === 'camera') items = L.cameras;
   else if (kind === 'light') items = L.lights;
   else if (kind === 'motif') items = L.motifs;
   else if (kind === 'slot') items = L.slots;
   else if (kind === 'bg') {
     items = (L.backgrounds || []).filter(b => S.pickTab === '全部' || b.group === S.pickTab);
   }
-  const cur = kind === 'camera' ? S.camera : kind === 'light' ? S.light
-    : kind === 'bg' ? S.bg : kind === 'motif' ? S.motif : activeSlot();
+  const cur = kind === 'subject' ? S.subject
+    : kind === 'camera' ? S.camera : kind === 'light' ? S.light
+    : kind === 'bg' ? S.bg : kind === 'motif' ? S.motif : null;
   $('#pickGrid').innerHTML = items.map(it => {
-    const on = it.key === cur;
+    const on = kind === 'slot' ? S.slots.has(it.key) : it.key === cur;
     return `<button class="pick-card ${on ? 'on' : ''}" data-k="${esc(it.key)}">
       <span class="pc-img">${it.url ? `<img src="${it.url}" alt="${esc(it.label)}" loading="lazy">` : '<i>无图</i>'}</span>
       <span class="pc-tx"><b>${esc(it.label)}</b>
@@ -319,13 +322,29 @@ function paintPicker() {
   }).join('') || '<div class="pv-empty">这一类还没有预设图</div>';
   $$('#pickGrid .pick-card').forEach(b => b.onclick = () => {
     const k = b.dataset.k;
-    if (kind === 'camera') { S.camera = k; delete S.cameraRefs[k]; }
+    if (kind === 'subject') {
+      const cat = (S.state.categories || []).find(c => (c.subjects || []).some(s => s.rel === k));
+      if (cat) S.cat = cat.key;
+      S.subject = k;
+      renderCats(); renderSubject();
+    }
+    else if (kind === 'camera') { S.camera = k; delete S.cameraRefs[k]; }
     else if (kind === 'light') { S.light = k; delete S.lightRefs[k]; }
     else if (kind === 'bg') { S.bg = k; delete S.bgRefs[k]; }
     else if (kind === 'motif') { S.motif = k; S.motifPath = ''; }
-    else if (kind === 'slot') { S.activeSlot = k; if (!S.slots.has(k)) S.slots.add(k); }
-    closePicker();
-    renderSlots(); renderLibSlots(); paintSummary(); renderNodes(); auditSoon();
+    else if (kind === 'slot') {
+      if (S.slots.has(k)) {
+        S.slots.delete(k);
+        if (S.activeSlot === k) S.activeSlot = null;
+      } else {
+        S.slots.add(k);
+        S.activeSlot = k;
+      }
+    }
+    // 构图是多选，点选后留在弹窗里继续勾；其余单选完即关。
+    if (kind !== 'slot') closePicker();
+    else paintPicker();
+    renderSlots(); renderLibSlots(); renderSubject(); paintSummary(); renderNodes(); auditSoon();
   });
 }
 
@@ -365,19 +384,29 @@ function libItems(tab) {
 }
 
 function renderLibrary() {
-  $('#libCats').innerHTML = [{ key: 'all', label: '全部' }, ...(S.state?.categories || [])]
-    .map(c => `<button class="lib-cat ${libCat === c.key ? 'on' : ''}" data-c="${esc(c.key)}">${esc(c.label)}</button>`)
-    .join('');
-  $$('#libCats .lib-cat').forEach(b => b.onclick = () => {
-    libCat = b.dataset.c;
-    renderLibrary();
-  });
+  // 一级菜单：商品 / 机位 / 光位 / 背景 / 纹样 / 构图
   $('#libTabs').innerHTML = LIB_TABS.map(t =>
     `<button data-t="${t.id}" aria-pressed="${libTab === t.id}">${esc(t.label)}</button>`).join('');
   $$('#libTabs button').forEach(b => b.onclick = () => {
     libTab = b.dataset.t;
+    libCat = 'all';
     renderLibrary();
   });
+
+  // 二级菜单只在「商品」下出现：品类是商品的下一级，不是和机位并列的一级。
+  const showCats = libTab === 'subject';
+  const catBox = $('#libCats');
+  catBox.style.display = showCats ? '' : 'none';
+  if (showCats) {
+    catBox.innerHTML = [{ key: 'all', label: '全部' }, ...(S.state?.categories || [])]
+      .map(c => `<button class="lib-cat ${libCat === c.key ? 'on' : ''}" data-c="${esc(c.key)}">${esc(c.label)}</button>`)
+      .join('');
+    $$('#libCats .lib-cat').forEach(b => b.onclick = () => {
+      libCat = b.dataset.c;
+      renderLibrary();
+    });
+  }
+
   const items = libItems(libTab);
   $('#libCount').textContent = items.length + ' 项';
   $('#libGrid').innerHTML = items.map(it => `
@@ -417,52 +446,98 @@ function renderMotifs() {
 // 节点可折叠、可拖动、可删除；删掉的参考不会再进 prompt。
 const NODE_DEF = {
   subject: { title: '商品主体', accent: false },
-  points: { title: '卖点卡', accent: false },
   slot: { title: '构图图位', accent: false },
   camera: { title: '机位', accent: false },
   light: { title: '光位', accent: false },
   bg: { title: '背景', accent: false },
   motif: { title: '纹样', accent: false },
-  narrative: { title: '叙事', accent: false },
   output: { title: '成套输出', accent: true },
 };
 
-function defaultNodes() {
-  return [
-    { id: 'n-subject', kind: 'subject', x: 0.02, y: 0.03 },
-    { id: 'n-points', kind: 'points', x: 0.28, y: 0.03 },
-    { id: 'n-slot', kind: 'slot', x: 0.54, y: 0.03 },
-    { id: 'n-camera', kind: 'camera', x: 0.02, y: 0.38 },
-    { id: 'n-light', kind: 'light', x: 0.28, y: 0.38 },
-    { id: 'n-bg', kind: 'bg', x: 0.54, y: 0.38 },
-    { id: 'n-motif', kind: 'motif', x: 0.02, y: 0.70 },
-    { id: 'n-narr', kind: 'narrative', x: 0.28, y: 0.70 },
-    { id: 'n-out', kind: 'output', x: 0.54, y: 0.70 },
-  ];
+// 画布是固定尺寸的虚拟工作区，节点用像素坐标，数量变多也不会互相压住。
+const NODE_W = 214, NODE_GAP_X = 22, ROW_H = 196, PAD_X = 16, PAD_Y = 58;
+
+// 列数跟着画布实际宽度走：宽屏三列，窄屏两列，不产生横向滚动。
+function gridCols() {
+  const w = $('#board')?.clientWidth || 0;
+  // 视图隐藏时宽度为 0，先不算；等切到工作台再用真实宽度排。
+  if (w < NODE_W) return 0;
+  return Math.max(1, Math.floor((w - PAD_X * 2 + NODE_GAP_X) / (NODE_W + NODE_GAP_X)));
 }
 
-function ensureNodes() {
-  if (!S.nodes.length) S.nodes = defaultNodes();
+// 按当前列数把所有节点重排到网格；「整理」和自动纠错共用。
+function layoutNodes(list = S.nodes) {
+  const cols = gridCols();
+  // 画布还没显示（宽度 0）时不排布，等切到工作台再按真实列数落位。
+  if (!cols) return;
+  list.forEach((n, i) => {
+    n.x = PAD_X + (i % cols) * (NODE_W + NODE_GAP_X);
+    n.y = PAD_Y + Math.floor(i / cols) * ROW_H;
+  });
+}
+
+// 视口变化或旧数据坐标错位时，节点会叠在一起；发现重叠就整体重排。
+function fixOverlap() {
+  const cols = Math.max(1, gridCols());
+  const cw = PAD_X * 2 + cols * NODE_W + (cols - 1) * NODE_GAP_X;
+  const bad = S.nodes.some((a, i) => {
+    if (!Number.isFinite(a.x) || !Number.isFinite(a.y) || a.x + NODE_W > cw + 1) return true;
+    return S.nodes.some((b, j) => j > i
+      && Math.abs(a.x - b.x) < NODE_W - 4 && Math.abs(a.y - b.y) < 150);
+  });
+  if (bad) layoutNodes();
+}
+
+function slotKeys() {
+  return (S.state?.slots || []).filter(s => S.slots.has(s.key)).map(s => s.key);
+}
+
+// 节点 = 当前真实生效的参考。面板是唯一数据源：
+// 选了才有节点，取消选择节点消失，删节点等于取消选择。
+function syncNodes() {
+  const keep = new Map(S.nodes.map(n => [n.id, n]));
+  const next = [];
+  const put = (id, kind, extra) => {
+    const old = keep.get(id);
+    next.push(old ? Object.assign(old, extra || {}) : Object.assign({ id, kind }, extra || {}));
+  };
+
+  put('n-subject', 'subject');
+  slotKeys().forEach(k => put('n-slot-' + k, 'slot', { slot: k }));
+  if (S.camera) put('n-camera', 'camera');
+  if (S.light) put('n-light', 'light');
+  if (S.bg) put('n-bg', 'bg');
+  if (S.motif) put('n-motif', 'motif');
+  put('n-out', 'output');
+
+  // 新节点落到第一个空网格位；已有节点保留用户拖过的位置。
+  const occupied = new Set(next.filter(n => n.x != null).map(n => n.x + ':' + n.y));
+  const cols = Math.max(1, gridCols());
+  let cell = 0;
+  next.forEach(n => {
+    if (n.x != null) return;
+    while (cell < 60) {
+      const x = PAD_X + (cell % cols) * (NODE_W + NODE_GAP_X);
+      const y = PAD_Y + Math.floor(cell / cols) * ROW_H;
+      cell += 1;
+      const key = x + ':' + y;
+      if (!occupied.has(key)) { n.x = x; n.y = y; occupied.add(key); break; }
+    }
+  });
+  S.nodes = next;
 }
 
 function nodeBody(n) {
   if (n.kind === 'subject') {
     const subj = curSubject();
     return `<div class="n-img">${subj ? `<img src="${imgUrl(subj.rel)}" alt="商品主体">` : '<i>未选择</i>'}</div>
-      <div class="n-cap">${subj ? esc(subj.label) : '请上传商品照'}</div>`;
-  }
-  if (n.kind === 'points') {
-    return `<div class="n-chips">${S.sp.size
-      ? [...S.sp].map(t => `<span class="chip sm on">${esc(t)}</span>`).join('')
-      : '<span class="muted">尚未选择卖点</span>'}</div>
-      <div class="n-cap">${S.sp.size} 个卖点 · 写入提示词</div>`;
+      <div class="n-cap">${subj ? esc(subj.label) : '请选择商品'}</div>`;
   }
   if (n.kind === 'slot') {
-    const picked = (S.state.slots || []).filter(s => S.slots.has(s.key));
-    return `<div class="n-chips">${picked.length
-      ? picked.map(s => `<span class="node-slot">${esc(s.label)}<i>${esc(s.ratio)}</i></span>`).join('')
-      : '<span class="muted">尚未选择图位</span>'}</div>
-      <div class="n-cap">${picked.length ? picked.length + ' 个图位 · 按序出图' : '点左侧图位勾选'}</div>`;
+    const s = (S.state.slots || []).find(x => x.key === n.slot) || {};
+    const rel = s.preset || findIn(lib().slots, n.slot).rel;
+    return `<div class="n-img">${rel ? `<img src="${imgUrl(rel)}" alt="${esc(s.label || '')}">` : '<i>无构图预览</i>'}</div>
+      <div class="n-cap">${esc(s.label || n.slot)}<b> ${esc(s.ratio || '')}</b></div>`;
   }
   if (n.kind === 'camera' || n.kind === 'light' || n.kind === 'bg') {
     const L = lib();
@@ -481,33 +556,44 @@ function nodeBody(n) {
     const it = findIn(lib().motifs, S.motif);
     const rel = S.motifPath || it.rel;
     return `<div class="n-img">${rel ? `<img src="${imgUrl(rel)}" alt="${esc(S.motif)}">` : '<i>未选择</i>'}</div>
-      <div class="n-cap">${S.motif ? esc(S.motif) : '不叠纹样'}</div>`;
-  }
-  if (n.kind === 'narrative') {
-    const nv = (S.state.narratives || []).find(x => x.key === S.narrative) || {};
-    return `<div class="n-big serif">${esc(nv.label || '—')}</div>
-      <div class="n-cap">${esc(nv.audience || '')}</div>`;
+      <div class="n-cap">${esc(S.motif)}</div>`;
   }
   return `<div class="n-big serif">${S.slots.size}</div>
     <div class="n-cap">张 · 1 套图</div>`;
 }
 
 function renderNodes() {
-  ensureNodes();
+  syncNodes();
+  const colsNow = gridCols();
+  if (!colsNow) return;
+  // 列数变了（窗口缩放 / 首次布局）就整体重排，避免留下按旧列数算的坐标。
+  if (S.cols !== colsNow) layoutNodes();
+  S.cols = colsNow;
+  fixOverlap();
   const box = $('#nodes');
-  // 百分比坐标在窄屏上会把右侧节点推出画布，渲染前按实际宽度夹一次。
-  const bw = box.clientWidth || 900, bh = box.clientHeight || 640;
+  // 固定虚拟画布：节点多了往下长，由 .board 滚动，不再互相覆盖。
+  const cols = Math.max(1, colsNow);
+  const rows = Math.max(1, Math.ceil(S.nodes.length / cols));
+  const cw = PAD_X * 2 + cols * NODE_W + (cols - 1) * NODE_GAP_X;
+  const ch = PAD_Y + rows * ROW_H + 30;
+  box.style.width = cw + 'px';
+  box.style.height = ch + 'px';
   box.innerHTML = S.nodes.map((n, i) => {
     const def = NODE_DEF[n.kind] || { title: n.kind };
+    const slotIdx = n.kind === 'slot'
+      ? (S.state.slots || []).findIndex(s => s.key === n.slot) : -1;
+    const title = slotIdx >= 0 ? S.state.slots[slotIdx].label : def.title;
+    // 图位节点用面板里的图位序号（01…），其它参考节点不编号，避免两套序号打架。
+    const no = slotIdx >= 0 ? String(slotIdx + 1).padStart(2, '0') : '';
     const folded = S.folded.has(n.id);
-    const removable = n.kind !== 'output';
-    const x = Math.max(0, Math.min(bw - (folded ? 180 : 226), n.x * bw));
-    const y = Math.max(0, Math.min(bh - 70, n.y * bh));
+    const removable = n.kind !== 'output' && n.kind !== 'subject';
+    const x = Math.max(0, Math.min(cw - (folded ? 180 : NODE_W) - 8, n.x));
+    const y = Math.max(0, Math.min(ch - 60, n.y));
     return `<div class="node ${n.kind === 'output' ? 'out' : ''} ${folded ? 'folded' : ''}"
         data-id="${n.id}" data-kind="${n.kind}" style="left:${Math.round(x)}px;top:${Math.round(y)}px">
       <div class="n-head">
-        <span class="n-no ${n.kind === 'output' ? 'zhu' : ''}">${i + 1}</span>
-        <span class="n-title">${esc(def.title)}</span>
+        ${no ? `<span class="n-no ${n.kind === 'output' ? 'zhu' : ''}">${no}</span>` : ''}
+        <span class="n-title">${esc(title)}</span>
         <button class="n-fold" data-fold="${n.id}" title="${folded ? '展开' : '折叠'}">${folded ? '＋' : '－'}</button>
         ${removable ? `<button class="n-del" data-del="${n.id}" title="删除节点">×</button>` : ''}
       </div>
@@ -535,44 +621,42 @@ function removeNode(id) {
   const n = S.nodes.find(x => x.id === id);
   if (!n) return;
   if (n.kind === 'output') return toast('输出节点不能删除', 'warn');
-  S.nodes = S.nodes.filter(x => x.id !== id);
-  // 删节点等于删掉这个参考来源：左侧对应的选择也要清空，
-  // 否则会出现「节点没了、选项还在、发样还在用」的错觉。
+  if (n.kind === 'subject') return toast('商品主体不能删，请在左侧换商品', 'warn');
+  // 删节点等于取消这个参考：左侧选项同步取消，节点由 syncNodes 统一移除。
   if (n.kind === 'camera') S.camera = '';
   else if (n.kind === 'light') S.light = '';
   else if (n.kind === 'bg') S.bg = '';
   else if (n.kind === 'motif') { S.motif = ''; S.motifPath = ''; }
-  else if (n.kind === 'points') S.sp.clear();
-  else if (n.kind === 'slot') S.slots.clear();
+  else if (n.kind === 'slot') {
+    S.slots.delete(n.slot);
+    if (S.activeSlot === n.slot) S.activeSlot = null;
+  }
   renderLibSlots();
-  renderPoints();
   renderSlots();
   paintSummary();
   renderNodes();
   auditSoon();
-  toast('已移除「' + (NODE_DEF[n.kind]?.title || n.kind) + '」节点，可用「＋ 节点」加回');
+  toast('已移除「' + (NODE_DEF[n.kind]?.title || n.kind) + '」，左侧选择已同步取消');
 }
 
-const ADDABLE = ['camera', 'light', 'bg', 'motif', 'narrative', 'points', 'slot'];
-function addNode() {
-  const used = new Set(S.nodes.map(n => n.kind));
-  const kind = ADDABLE.find(k => !used.has(k));
-  if (!kind) return toast('参考节点已齐，删掉一个才能再加', 'warn');
-  const id = 'n-' + kind + '-' + Math.random().toString(36).slice(2, 6);
-  const slot = S.nodes.length;
-  S.nodes.push({ id, kind, x: 0.02 + (slot % 3) * 0.26, y: 0.03 + Math.floor(slot / 3) * 0.33 });
-  if (kind === 'camera' && !S.camera) S.camera = 'front';
-  if (kind === 'light' && !S.light) S.light = 'natural';
-  if (kind === 'bg' && !S.bg) S.bg = 'studio-white';
-  renderLibSlots();
-  paintSummary();
-  renderNodes();
-  toast('已添加「' + NODE_DEF[kind].title + '」节点');
-}
+const ADD_MENU = [
+  { kind: 'camera', label: '机位' },
+  { kind: 'light', label: '光位' },
+  { kind: 'bg', label: '背景' },
+  { kind: 'motif', label: '纹样' },
+  { kind: 'slot', label: '构图图位' },
+];
 
-// 发样时只带「节点还在」的参考，删掉的不会偷偷进 prompt。
-function nodeOn(kind) {
-  return S.nodes.some(n => n.kind === kind);
+function toggleAddMenu() {
+  const m = $('#addMenu');
+  if (!m) return;
+  const open = !m.classList.contains('on');
+  m.innerHTML = ADD_MENU.map(x => `<button data-k="${x.kind}">${x.label}</button>`).join('');
+  $$('#addMenu button').forEach(b => b.onclick = () => {
+    m.classList.remove('on');
+    openPicker(b.dataset.k);
+  });
+  m.classList.toggle('on', open);
 }
 
 /* ---------------- 汇总 ---------------- */
@@ -963,7 +1047,8 @@ async function clearKey() {
 function setView(v) {
   $$('.nav a').forEach(a => a.classList.toggle('on', a.dataset.view === v));
   $$('.view').forEach(el => el.classList.toggle('on', el.id === 'view-' + v));
-  if (v === 'work') requestAnimationFrame(drawWires);
+  // 工作台隐藏时画布宽度为 0，不能排版；切进来后再按真实宽度渲染。
+  if (v === 'work') requestAnimationFrame(() => { renderNodes(); drawWires(); });
   if (v === 'library') renderLibrary();
 }
 
@@ -971,7 +1056,10 @@ function setView(v) {
 function drawWires() {
   const svg = $('#wire');
   if (!svg || getComputedStyle(svg).display === 'none') return;
-  const board = $('#board').getBoundingClientRect();
+  const nodes = $('#nodes');
+  const board = nodes.getBoundingClientRect();
+  svg.style.width = nodes.offsetWidth + 'px';
+  svg.style.height = nodes.offsetHeight + 'px';
   const n = k => {
     const el = document.querySelector(`.node[data-id="${k}"]`);
     if (!el) return null;
@@ -1025,7 +1113,7 @@ function bind() {
   on('#btnFocus', () => {
     document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.();
   });
-  on('#btnAddNode', addNode);
+  on('#btnAddNode', toggleAddMenu);
   on('#btnFoldAll', () => {
     const all = S.nodes.every(n => S.folded.has(n.id));
     S.nodes.forEach(n => all ? S.folded.delete(n.id) : S.folded.add(n.id));
@@ -1033,15 +1121,22 @@ function bind() {
   });
   on('#btnTidy', () => {
     // 整理只重排位置，不复活已删除的节点。
-    S.nodes.forEach((n, i) => {
-      n.x = 0.02 + (i % 3) * 0.26;
-      n.y = 0.03 + Math.floor(i / 3) * 0.33;
-    });
+    layoutNodes();
     renderNodes();
     toast('已重排 ' + S.nodes.length + ' 个节点');
   });
   on('#btnGoWork', () => setView('work'));
   on('#pickClose', closePicker);
+  on('#pickClear', () => {
+    const kind = S.pickKind;
+    if (kind === 'camera') S.camera = '';
+    else if (kind === 'light') S.light = '';
+    else if (kind === 'bg') S.bg = '';
+    else if (kind === 'motif') { S.motif = ''; S.motifPath = ''; }
+    closePicker();
+    renderLibSlots(); renderSlots(); paintSummary(); renderNodes(); auditSoon();
+    toast('已清除该项，对应节点同步移除');
+  });
   $('#picker').onclick = e => { if (e.target.id === 'picker') closePicker(); };
   on('#pickUpload', () => {
     const kind = S.pickKind;
@@ -1076,11 +1171,8 @@ function bind() {
     $('#board').style.display = g ? 'none' : '';
     $('#galleryWrap').classList.toggle('on', g);
   });
-  on('#btnDemo', () => {
-    const s = (curCat()?.subjects || [])[0];
-    if (s) { S.subject = s.rel; renderSubject(); }
-  });
-  window.addEventListener('resize', () => drawWires());
+  on('#btnPickSubject', () => openPicker('subject'));
+  window.addEventListener('resize', () => { renderNodes(); drawWires(); });
 }
 
 async function upload(e) {
@@ -1153,7 +1245,7 @@ function initDrag() {
         el.style.left = x + 'px';
         el.style.top = y + 'px';
         const n = S.nodes.find(n => n.id === el.dataset.id);
-        if (n) { n.x = x / box.width; n.y = y / box.height; }
+        if (n) { n.x = x; n.y = y; }
         drawWires();
       };
       const up = ev => {
