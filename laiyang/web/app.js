@@ -509,14 +509,50 @@ function gridCols() {
   return Math.max(1, Math.floor((w - PAD_X * 2 + NODE_GAP_X) / (NODE_W + NODE_GAP_X)));
 }
 
-// 按当前列数把所有节点重排到网格；「整理」和自动纠错共用。
+// 「整理」= 按连线方向分层：素材在左，输出在右。
+// 左列放商品主体，中间一列放各类参考（构图 / 机位 / 光位 / 背景 / 纹样），
+// 最右一列放「成套输出」。这样整理后的排布和连线的阅读方向一致。
 function layoutNodes(list = S.nodes) {
   const cols = gridCols();
   // 画布还没显示（宽度 0）时不排布，等切到工作台再按真实列数落位。
   if (!cols) return;
-  list.forEach((n, i) => {
-    n.x = PAD_X + (i % cols) * (NODE_W + NODE_GAP_X);
-    n.y = PAD_Y + Math.floor(i / cols) * ROW_H;
+  const order = ['subject', 'slot', 'camera', 'light', 'bg', 'motif', 'output'];
+  const rank = k => {
+    const i = order.indexOf(k);
+    return i < 0 ? order.length : i;
+  };
+  const sorted = list.slice().sort((a, b) => rank(a.kind) - rank(b.kind));
+
+  // 列数不够（≤2 列）时按顺序填满网格：主体 → 参考 → 输出。
+  // 输出自然落在最后一格（右下角），既紧凑又保持「输出在右」的阅读方向。
+  if (cols < 3) {
+    sorted.forEach((n, i) => {
+      n.x = PAD_X + (i % cols) * (NODE_W + NODE_GAP_X);
+      n.y = PAD_Y + Math.floor(i / cols) * ROW_H;
+    });
+    return;
+  }
+
+  const left = sorted.filter(n => n.kind === 'subject');
+  const out = sorted.filter(n => n.kind === 'output');
+  const refs = sorted.filter(n => n.kind !== 'subject' && n.kind !== 'output');
+  // 参考列数：总列数减掉「主体列」和「输出列」，至少 1 列。
+  const refCols = Math.max(1, cols - 2);
+  const colW = NODE_W + NODE_GAP_X;
+
+  left.forEach((n, i) => {
+    n.x = PAD_X;
+    n.y = PAD_Y + i * ROW_H;
+  });
+  refs.forEach((n, i) => {
+    n.x = PAD_X + colW * (1 + (i % refCols));
+    n.y = PAD_Y + Math.floor(i / refCols) * ROW_H;
+  });
+  // 输出放在参考区右侧、垂直居中，连线的汇聚点更直观。
+  const refRows = Math.max(1, Math.ceil(refs.length / refCols));
+  out.forEach((n, i) => {
+    n.x = PAD_X + colW * (1 + refCols);
+    n.y = PAD_Y + Math.floor((refRows - 1) / 2) * ROW_H + i * ROW_H;
   });
 }
 
@@ -1381,7 +1417,7 @@ function bind() {
     // 整理只重排位置，不复活已删除的节点。
     layoutNodes();
     renderNodes();
-    toast('已重排 ' + S.nodes.length + ' 个节点');
+    toast('已按「素材 → 输出」分层重排 ' + S.nodes.length + ' 个节点');
   });
   on('#btnZoomIn', () => setZoom((S.zoom || 1) + ZOOM_STEP));
   on('#btnZoomOut', () => setZoom((S.zoom || 1) - ZOOM_STEP));
