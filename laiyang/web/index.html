@@ -54,7 +54,7 @@
 
 <!-- ============ 递样台 ============ -->
 <section class="view" id="view-work">
-  <div class="stage">
+  <div class="stage" id="stage">
     <aside class="rail">
       <section class="group">
         <div class="g-head"><span class="g-no">00</span><span class="g-title">品类</span></div>
@@ -116,6 +116,9 @@
       </section>
     </aside>
 
+    <div class="splitter" data-split="left" role="separator" aria-orientation="vertical"
+         title="拖动调整左栏宽度 · 双击复位"></div>
+
     <section class="canvas">
       <div class="c-head">
         <div class="tabs">
@@ -130,13 +133,22 @@
       </div>
 
       <div class="board" id="board">
-        <svg class="wire" id="wire" preserveAspectRatio="none"></svg>
-        <div class="nodes" id="nodes"></div>
+        <div class="zoom-inner" id="zoomInner">
+          <div class="zoom-layer" id="zoomLayer">
+            <svg class="wire" id="wire" preserveAspectRatio="none"></svg>
+            <div class="nodes" id="nodes"></div>
+          </div>
+        </div>
         <div class="board-tools">
           <button class="bt" id="btnAddNode" title="添加参考节点">＋ 节点</button>
           <div class="add-menu" id="addMenu"></div>
           <button class="bt" id="btnFoldAll" title="折叠/展开全部节点">折叠</button>
           <button class="bt" id="btnTidy" title="重新排列">整理</button>
+          <span class="zoom-box">
+            <button class="bt" id="btnZoomOut" title="缩小（Ctrl + 滚轮）">－</button>
+            <button class="bt zoom-val" id="btnZoomReset" title="恢复 100%">100%</button>
+            <button class="bt" id="btnZoomIn" title="放大（Ctrl + 滚轮）">＋</button>
+          </span>
         </div>
         <!-- 出图进度：留在工作台里，不跳页；完成后可最小化 -->
         <div class="job" id="job" aria-live="polite">
@@ -170,6 +182,9 @@
         </div>
       </div>
     </section>
+
+    <div class="splitter" data-split="right" role="separator" aria-orientation="vertical"
+         title="拖动调整右栏宽度 · 双击复位"></div>
 
     <aside class="rail right">
       <div class="api">

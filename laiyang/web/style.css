@@ -51,9 +51,19 @@ img{display:block}
 /* ---------- 视图 ---------- */
 .view{display:none}
 .view.on{display:block}
-.stage{display:grid;grid-template-columns:330px minmax(0,1fr) 300px;gap:14px;
+.stage{display:grid;
+  grid-template-columns:var(--rail-l,330px) 10px minmax(0,1fr) 10px var(--rail-r,300px);gap:14px;
   padding:14px 18px 18px;height:calc(100vh - 60px);min-height:620px;align-items:stretch}
 .stage>*{min-width:0}
+
+/* 左右栏宽度可拖拽：中间一条 10px 热区，双击复位。 */
+.splitter{position:relative;cursor:col-resize;border-radius:3px;touch-action:none;z-index:6;width:10px}
+.splitter::before{content:"";position:absolute;left:50%;top:0;bottom:0;width:2px;margin-left:-1px;
+  border-radius:2px;background:transparent;transition:.14s}
+.splitter:hover::before,.splitter.on::before{background:var(--zhu);opacity:.55}
+.splitter.on{background:rgba(179,58,43,.04)}
+.stage.resizing{cursor:col-resize}
+.stage.resizing *{cursor:col-resize!important}
 .rail{display:flex;flex-direction:column;gap:12px;min-height:0;overflow:auto;padding-right:2px;height:100%}
 .rail::-webkit-scrollbar{width:6px}
 .rail::-webkit-scrollbar-thumb{background:#DCD3C4;border-radius:3px}
@@ -213,10 +223,19 @@ textarea#userPrompt:focus{outline:none;border-color:var(--zhu);box-shadow:0 0 0 
 
 .board{flex:1;min-height:0;position:relative;overflow:auto;
   background-image:radial-gradient(circle,#D9CFBF 1px,transparent 1px);background-size:22px 22px}
+.board.panning{cursor:grabbing}
+.board.panning *{cursor:grabbing!important}
+/* 缩放层：transform-origin 固定在左上角，缩放后画布仍可滚动，不裁掉右侧节点。 */
+/* 外层按缩放后的尺寸占位（撑出滚动条），内层负责 transform 缩放。 */
+.zoom-inner{position:absolute;left:0;top:0;min-width:1px;min-height:1px}
+.zoom-layer{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform}
 .nodes{position:absolute;left:0;top:0;min-height:600px}
 .node{position:absolute;width:214px;background:#fff;border:1px solid var(--line);border-radius:var(--r-md);
   padding:8px;box-shadow:var(--sh);cursor:grab;touch-action:none;user-select:none}
 .node.dragging{cursor:grabbing;box-shadow:var(--sh-2);z-index:20}
+.node.dragging *{cursor:grabbing!important}
+body.node-dragging{cursor:grabbing}
+body.node-dragging *{cursor:grabbing!important;user-select:none!important}
 .node.folded{width:172px}
 .node.folded .n-body{display:none}
 .n-head{display:flex;align-items:center;gap:5px;margin-bottom:7px}
@@ -230,7 +249,9 @@ textarea#userPrompt:focus{outline:none;border-color:var(--zhu);box-shadow:0 0 0 
 .n-del:hover{background:var(--zhu);color:#fff}
 .n-body{border-radius:7px;background:#FAF6ED;display:grid;place-items:center;min-height:96px;overflow:hidden;padding:6px}
 .n-img{width:100%;height:96px;display:grid;place-items:center;overflow:hidden;border-radius:5px}
-.n-img img{max-width:100%;max-height:96px;object-fit:contain;border-radius:5px}
+/* 图片必须吃掉原生拖拽：否则按住图片拖动会变成浏览器拖图，节点跟不动。 */
+.n-img img{max-width:100%;max-height:96px;object-fit:contain;border-radius:5px;
+  -webkit-user-drag:none;user-drag:none;pointer-events:none}
 .n-img i{font-style:normal;font-size:11px;color:var(--ink-4)}
 .n-chips{display:flex;flex-wrap:wrap;gap:3px;align-content:flex-start;width:100%;min-height:60px}
 .n-big{font-size:22px;letter-spacing:2px;text-align:center;line-height:1.4}
@@ -252,6 +273,11 @@ svg.wire circle{fill:var(--zhu)}
 .bt{font-size:11px;color:var(--ink-2);background:#fff;border:1px solid var(--line);border-radius:999px;
   padding:5px 11px;box-shadow:var(--sh)}
 .bt:hover{border-color:var(--ink-4);color:var(--ink)}
+.zoom-box{display:flex;gap:3px;align-items:center;background:#fff;border:1px solid var(--line);
+  border-radius:999px;padding:2px 3px;box-shadow:var(--sh)}
+.zoom-box .bt{border:none;box-shadow:none;padding:4px 8px;min-width:26px;text-align:center}
+.zoom-box .zoom-val{min-width:48px;font-variant-numeric:tabular-nums;color:var(--ink)}
+.zoom-box .bt:hover{background:#F7F1E4}
 .add-menu{display:none;position:absolute;right:0;top:30px;min-width:128px;background:#fff;
   border:1px solid var(--line);border-radius:8px;box-shadow:var(--sh-2);padding:4px;z-index:12}
 .add-menu.on{display:block}
@@ -554,12 +580,15 @@ svg.wire circle{fill:var(--zhu)}
 
 /* ---------- 响应式 ---------- */
 @media(max-width:1280px){
-  .stage{grid-template-columns:300px minmax(0,1fr) 272px;gap:10px;padding:10px 12px 14px}
+  .stage{grid-template-columns:var(--rail-l,300px) 10px minmax(0,1fr) 10px var(--rail-r,272px);
+    gap:10px;padding:10px 12px 14px}
   .gallery.big{grid-template-columns:repeat(2,minmax(0,1fr))}
   .motif-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
 }
 @media(max-width:1100px){
   .stage{grid-template-columns:1fr 1fr;grid-template-areas:"canvas canvas" "left right";align-items:start;height:auto;min-height:0}
+  /* 窄屏改为上下堆叠，分隔条没有意义，直接隐藏。 */
+  .splitter{display:none}
   .canvas{grid-area:canvas;min-height:460px;height:auto;overflow:visible}
   .rail:first-child{grid-area:left}
   .rail.right{grid-area:right}

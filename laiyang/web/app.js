@@ -44,6 +44,8 @@ const S = {
   sku: 'LAIYANG-001',
   order: null,
   orders: [],
+  zoom: 1,
+  rails: { left: 330, right: 300 },
   busy: false,
   shelf: false,
   nodes: [],
@@ -56,7 +58,7 @@ const S = {
 
 const CAT_ICON = { ceramic: '瓷', apparel: '衣', tea: '茶', craft: '文', produce: '果' };
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const curCat = () => (S.state.categories || []).find(c => c.key === S.cat);
+const curCat = () => ((S.state || {}).categories || []).find(c => c.key === S.cat);
 const curSubject = () => (curCat()?.subjects || []).find(s => s.rel === S.subject) || null;
 const ratioOf = it => it.size[0] + '×' + it.size[1];
 const imgUrl = rel => '/api/img?p=' + encodeURIComponent(rel);
@@ -87,6 +89,8 @@ async function boot() {
   }
   S.slots = new Set(S.state.default_slots || []);
   S.provider = S.state.default_provider || 'mock';
+  loadRailWidths();
+  applyRailWidths();
   renderCats();
   // 刷新后先恢复上次的品类与选择；没有缓存才用默认品类。
   const restored = loadCache();
@@ -128,7 +132,7 @@ async function loadOrders() {
 
 /* ---------------- 品类 / 主体 ---------------- */
 function renderCats() {
-  $('#catBox').innerHTML = (S.state.categories || []).map(c =>
+  $('#catBox').innerHTML = ((S.state || {}).categories || []).map(c =>
     `<button class="cat" data-key="${c.key}" aria-pressed="${c.key === S.cat}">
       <span class="cat-ic">${CAT_ICON[c.key] || '样'}</span>${esc(c.label)}
     </button>`).join('');
@@ -182,7 +186,7 @@ function renderPoints() {
 
 /* ---------------- 构图 ---------------- */
 function renderSlots() {
-  const slots = S.state.slots || [];
+  const slots = (S.state || {}).slots || [];
   $('#slotBox').innerHTML = slots.map((s, i) => {
     const on = S.slots.has(s.key);
     return `<button class="slot" data-s="${s.key}" aria-pressed="${on}">
@@ -206,7 +210,7 @@ function renderSlots() {
 
 /* ---------------- 叙事 / 机位 / 光位 ---------------- */
 function renderNarratives() {
-  const list = S.state.narratives || [];
+  const list = (S.state || {}).narratives || [];
   $('#narrBox').innerHTML = list.map(n =>
     `<button class="nar" data-k="${n.key}" aria-pressed="${S.narrative === n.key}">
       <b>${esc(n.label)}</b><small>${esc(n.audience)}</small></button>`).join('');
@@ -342,7 +346,7 @@ function paintPicker() {
   $$('#pickGrid .pick-card').forEach(b => b.onclick = () => {
     const k = b.dataset.k;
     if (kind === 'subject') {
-      const cat = (S.state.categories || []).find(c => (c.subjects || []).some(s => s.rel === k));
+      const cat = ((S.state || {}).categories || []).find(c => (c.subjects || []).some(s => s.rel === k));
       if (cat) S.cat = cat.key;
       S.subject = k;
       renderCats(); renderSubject();
@@ -460,7 +464,7 @@ function renderLibrary() {
 // 从素材库点一张卡片 → 套用到工作台对应槽位 → 跳转过去。
 function useLibraryItem(tab, key) {
   if (tab === 'subject') {
-    const cat = (S.state.categories || []).find(c => (c.subjects || []).some(s => s.rel === key));
+    const cat = ((S.state || {}).categories || []).find(c => (c.subjects || []).some(s => s.rel === key));
     if (cat) { S.cat = cat.key; S.subject = key; renderCats(); renderSubject(); }
   } else if (tab === 'camera') { S.camera = key; }
   else if (tab === 'light') { S.light = key; }
@@ -516,15 +520,11 @@ function layoutNodes(list = S.nodes) {
   });
 }
 
-// 视口变化或旧数据坐标错位时，节点会叠在一起；发现重叠就整体重排。
+// 只在坐标本身失效时兜底（缺坐标 / 非数字）。
+// 不再把「两个节点靠得近」或「拖到下方」当成错误：用户可能故意叠放或下移，
+// 每次渲染都重排会把刚拖好的位置抹掉。画布尺寸会跟着最靠下的节点长高。
 function fixOverlap() {
-  const cols = Math.max(1, gridCols());
-  const cw = PAD_X * 2 + cols * NODE_W + (cols - 1) * NODE_GAP_X;
-  const bad = S.nodes.some((a, i) => {
-    if (!Number.isFinite(a.x) || !Number.isFinite(a.y) || a.x + NODE_W > cw + 1) return true;
-    return S.nodes.some((b, j) => j > i
-      && Math.abs(a.x - b.x) < NODE_W - 4 && Math.abs(a.y - b.y) < 150);
-  });
+  const bad = S.nodes.some(a => !Number.isFinite(a.x) || !Number.isFinite(a.y));
   if (bad) layoutNodes();
 }
 
@@ -574,7 +574,7 @@ function nodeBody(n) {
       <div class="n-cap">${subj ? esc(subj.label) : '请选择商品'}</div>`;
   }
   if (n.kind === 'slot') {
-    const s = (S.state.slots || []).find(x => x.key === n.slot) || {};
+    const s = ((S.state || {}).slots || []).find(x => x.key === n.slot) || {};
     const rel = slotPreset(s) || findIn(lib().slots, n.slot).rel;
     return `<div class="n-img">${rel ? `<img src="${imgUrl(rel)}" alt="${esc(s.label || '')}">` : '<i>无构图预览</i>'}</div>
       <div class="n-cap">${esc(s.label || n.slot)}<b> ${esc(s.ratio || '')}</b></div>`;
@@ -614,7 +614,9 @@ function renderNodes() {
   const box = $('#nodes');
   // 固定虚拟画布：节点多了往下长，由 .board 滚动，不再互相覆盖。
   const cols = Math.max(1, colsNow);
-  const rows = Math.max(1, Math.ceil(S.nodes.length / cols));
+  // 画布高度要容纳最靠下的节点（用户可能把节点拖到别处），不能只按行数算。
+  const rows = Math.max(1, Math.ceil(S.nodes.length / cols),
+    Math.ceil((Math.max(0, ...S.nodes.map(n => (n.y || 0) + 120)) - PAD_Y) / ROW_H));
   const cw = PAD_X * 2 + cols * NODE_W + (cols - 1) * NODE_GAP_X;
   const ch = PAD_Y + rows * ROW_H + 30;
   box.style.width = cw + 'px';
@@ -622,14 +624,14 @@ function renderNodes() {
   box.innerHTML = S.nodes.map((n, i) => {
     const def = NODE_DEF[n.kind] || { title: n.kind };
     const slotIdx = n.kind === 'slot'
-      ? (S.state.slots || []).findIndex(s => s.key === n.slot) : -1;
-    const title = slotIdx >= 0 ? S.state.slots[slotIdx].label : def.title;
+      ? ((S.state || {}).slots || []).findIndex(s => s.key === n.slot) : -1;
+    const title = slotIdx >= 0 ? ((S.state || {}).slots || [])[slotIdx].label : def.title;
     // 构图节点用面板里的构图序号（01…），其它参考节点不编号，避免两套序号打架。
     const no = slotIdx >= 0 ? String(slotIdx + 1).padStart(2, '0') : '';
     const folded = S.folded.has(n.id);
     const removable = n.kind !== 'output' && n.kind !== 'subject';
-    const x = Math.max(0, Math.min(cw - (folded ? 180 : NODE_W) - 8, n.x));
-    const y = Math.max(0, Math.min(ch - 60, n.y));
+  const x = Math.max(0, Math.min(cw - (folded ? 180 : NODE_W) - 8, n.x));
+  const y = Math.max(0, n.y);
     return `<div class="node ${n.kind === 'output' ? 'out' : ''} ${folded ? 'folded' : ''}"
         data-id="${n.id}" data-kind="${n.kind}" style="left:${Math.round(x)}px;top:${Math.round(y)}px">
       <div class="n-head">
@@ -655,6 +657,7 @@ function renderNodes() {
     el.oncontextmenu = e => { e.preventDefault(); removeNode(el.dataset.id); };
   });
   initDrag();
+  applyZoom();
   requestAnimationFrame(drawWires);
 }
 
@@ -782,10 +785,18 @@ function loadCache() {
   try {
     const c = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null');
     if (!c) return false;
-    const cats = (S.state.categories || []).map(x => x.key);
+    const cats = ((S.state || {}).categories || []).map(x => x.key);
     if (c.cat && cats.includes(c.cat)) S.cat = c.cat;
     if (typeof c.subject === 'string') S.subject = c.subject || null;
-    if (Array.isArray(c.slots)) S.slots = new Set(c.slots);
+    // 缓存里的主体可能已被删掉 / 是旧路径；回退到该品类第一个预设主体，
+    // 否则刷新后工作台是一张「未选择商品」的空壳。
+    if (!curSubject()) {
+      const first = (curCat()?.subjects || [])[0];
+      S.subject = first ? first.rel : null;
+    }
+    // 空数组不算「有效缓存」：用户清空构图后刷新，回到默认 6 张，
+    // 否则工作台会停在「0 张可发」的死状态。
+    if (Array.isArray(c.slots) && c.slots.length) S.slots = new Set(c.slots);
     if (Array.isArray(c.sp)) S.sp = new Set(c.sp);
     if (typeof c.view === 'string') S.view = c.view;
     ['motif', 'motifPath', 'light', 'camera', 'bg', 'ratio', 'narrative', 'sku', 'userPrompt']
@@ -1058,7 +1069,7 @@ function renderShelf(items) {
     S.narrative = b.dataset.ab;
     renderNarratives();
     setView('work');
-    toast('已切到「' + ((S.state.narratives || []).find(n => n.key === S.narrative)?.label || '') + '」，点发样重出');
+    toast('已切到「' + (((S.state || {}).narratives || []).find(n => n.key === S.narrative)?.label || '') + '」，点发样重出');
   });
 }
 
@@ -1253,18 +1264,21 @@ function drawWires() {
   const svg = $('#wire');
   if (!svg || getComputedStyle(svg).display === 'none') return;
   const nodes = $('#nodes');
-  const board = nodes.getBoundingClientRect();
   svg.style.width = nodes.offsetWidth + 'px';
   svg.style.height = nodes.offsetHeight + 'px';
+  const base = nodes.getBoundingClientRect();
+  const z = S.zoom || 1;
   const n = k => {
     const el = document.querySelector(`.node[data-id="${k}"]`);
     if (!el) return null;
     const r = el.getBoundingClientRect();
-    return { x: r.left - board.left, y: r.top - board.top, w: r.width, h: r.height };
+    // 除以 zoom：把缩放后的屏幕尺寸还原成节点坐标系里的值。
+    return { x: (r.left - base.left) / z, y: (r.top - base.top) / z,
+             w: r.width / z, h: r.height / z };
   };
   const d = n('n-out');
   if (!d) return;
-  svg.setAttribute('viewBox', `0 0 ${board.width} ${board.height}`);
+  svg.setAttribute('viewBox', `0 0 ${nodes.offsetWidth} ${nodes.offsetHeight}`);
   svg.innerHTML = S.nodes.filter(x => x.kind !== 'output').map(x => {
     const p = n(x.id);
     if (!p) return '';
@@ -1343,6 +1357,9 @@ function bind() {
     renderNodes();
     toast('已重排 ' + S.nodes.length + ' 个节点');
   });
+  on('#btnZoomIn', () => setZoom((S.zoom || 1) + ZOOM_STEP));
+  on('#btnZoomOut', () => setZoom((S.zoom || 1) - ZOOM_STEP));
+  on('#btnZoomReset', () => setZoom(1));
   on('#btnGoWork', () => setView('work'));
   on('#pickClose', closePicker);
   on('#pickClear', () => {
@@ -1390,7 +1407,9 @@ function bind() {
     $('#galleryWrap').classList.toggle('on', g);
   });
   on('#btnPickSubject', () => openPicker('subject'));
-  window.addEventListener('resize', () => { renderNodes(); drawWires(); });
+  initBoardZoom();
+  initSplitters();
+  window.addEventListener('resize', () => { renderNodes(); applyZoom(); drawWires(); });
 }
 
 async function upload(e) {
@@ -1449,33 +1468,199 @@ async function uploadRef(file, kind) {
 
 function initDrag() {
   $$('.node').forEach(el => {
-    el.addEventListener('pointerdown', e => {
+    el.addEventListener('pointerdown', e => startNodeDrag(e, el));
+  });
+}
+
+/* ---------------- 画布缩放 / 平移 ---------------- */
+// 画布默认 100%，Ctrl+滚轮缩放 40%–160%；空白处按住拖动可平移（抓取手型）。
+const ZOOM_MIN = 0.4, ZOOM_MAX = 1.6, ZOOM_STEP = 0.1;
+
+function setZoom(z, anchor) {
+  const board = $('#board');
+  const layer = $('#zoomLayer');
+  const inner = $('#zoomInner');
+  if (!board || !layer) return;
+  const next = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z));
+  const prev = S.zoom || 1;
+  if (Math.abs(next - prev) < 0.001) return;
+  // 以鼠标位置为锚点缩放，视野不会突然跳到左上角。
+  const r = board.getBoundingClientRect();
+  const rx = anchor ? anchor.x : r.width / 2;
+  const ry = anchor ? anchor.y : r.height / 2;
+  // 锚点在内容坐标系里的位置（缩放前）。
+  const cx = (board.scrollLeft + rx) / prev;
+  const cy = (board.scrollTop + ry) / prev;
+  S.zoom = next;
+  applyZoom();
+  // 缩放后把同一个内容点重新对齐到鼠标位置。
+  board.scrollLeft = cx * next - rx;
+  board.scrollTop = cy * next - ry;
+  drawWires();
+  saveCache();
+}
+
+function applyZoom() {
+  const layer = $('#zoomLayer');
+  const inner = $('#zoomInner');
+  const nodes = $('#nodes');
+  if (!layer || !inner || !nodes) return;
+  const z = S.zoom || 1;
+  // 用 style 上写死的画布尺寸，别读 offsetWidth：节点是绝对定位，
+  // 缩放后父级量出来的宽度会缩水，越缩越小。
+  const w = parseFloat(nodes.style.width) || nodes.offsetWidth || 0;
+  const h = parseFloat(nodes.style.height) || nodes.offsetHeight || 0;
+  layer.style.width = w + 'px';
+  layer.style.height = h + 'px';
+  layer.style.transform = 'scale(' + z + ')';
+  // 外层按缩放后的尺寸占位，父级才有正确的滚动范围。
+  inner.style.width = Math.round(w * z) + 'px';
+  inner.style.height = Math.round(h * z) + 'px';
+  const btn = $('#btnZoomReset');
+  if (btn) btn.textContent = Math.round(z * 100) + '%';
+}
+
+function initBoardZoom() {
+  const board = $('#board');
+  if (!board) return;
+  board.addEventListener('wheel', e => {
+    if (!e.ctrlKey && !e.metaKey) return;
+    e.preventDefault();
+    const r = board.getBoundingClientRect();
+    const dir = e.deltaY > 0 ? -1 : 1;
+    setZoom((S.zoom || 1) + dir * ZOOM_STEP, { x: e.clientX - r.left, y: e.clientY - r.top });
+  }, { passive: false });
+
+  // 空白处拖动 = 平移画布；节点和工具栏上的按下不参与。
+  board.addEventListener('pointerdown', e => {
+    if (e.button !== 0 && e.button !== 1) return;
+    if (e.target.closest('.node,.board-tools,.job,.job-pill,button,a,input,textarea,select')) return;
+    e.preventDefault();
+    const sx = e.clientX, sy = e.clientY;
+    const l0 = board.scrollLeft, t0 = board.scrollTop;
+    board.classList.add('panning');
+    const move = ev => {
+      board.scrollLeft = l0 - (ev.clientX - sx);
+      board.scrollTop = t0 - (ev.clientY - sy);
+    };
+    const up = () => {
+      board.classList.remove('panning');
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  });
+}
+
+/* ---------------- 左右栏宽度 ---------------- */
+// 宽度存 localStorage，刷新后保持；双击分隔条复位。
+const RAIL_KEY = ['laiyang', 'rails', 'v1'].join('.');
+const RAIL_DEFAULT = { left: 330, right: 300 };
+
+function applyRailWidths() {
+  const w = S.rails || RAIL_DEFAULT;
+  const stage = $('#stage');
+  if (!stage) return;
+  stage.style.setProperty('--rail-l', w.left + 'px');
+  stage.style.setProperty('--rail-r', w.right + 'px');
+  const r = $('#stage .rail.right');
+  if (r) r.style.width = '';
+  // 栏宽变了，画布列数跟着变，需要重排节点。
+  if (S.state) renderNodes();
+}
+
+function loadRailWidths() {
+  try {
+    const v = JSON.parse(localStorage.getItem(RAIL_KEY) || 'null');
+    if (v && v.left > 200 && v.right > 200) S.rails = v;
+  } catch (_) {}
+}
+
+function saveRailWidths() {
+  try { localStorage.setItem(RAIL_KEY, JSON.stringify(S.rails || RAIL_DEFAULT)); } catch (_) {}
+}
+
+function initSplitters() {
+  $$('.splitter').forEach(sp => {
+    sp.addEventListener('pointerdown', e => {
       if (innerWidth <= 1100) return;
-      if (e.target.closest('button,textarea,input,select,.chip,a')) return;
-      const box = $('#nodes').getBoundingClientRect();
-      const r = el.getBoundingClientRect();
-      const ox = e.clientX - r.left, oy = e.clientY - r.top;
-      el.classList.add('dragging');
-      el.setPointerCapture(e.pointerId);
+      e.preventDefault();
+      const stage = $('#stage');
+      const side = sp.dataset.split;
+      const r = stage.getBoundingClientRect();
+      const w0 = (S.rails || RAIL_DEFAULT)[side];
+      const x0 = e.clientX;
+      sp.classList.add('on');
+      stage.classList.add('resizing');
+      sp.setPointerCapture(e.pointerId);
       const move = ev => {
-        const x = Math.max(0, Math.min(box.width - 60, ev.clientX - box.left - ox));
-        const y = Math.max(0, Math.min(box.height - 40, ev.clientY - box.top - oy));
-        el.style.left = x + 'px';
-        el.style.top = y + 'px';
-        const n = S.nodes.find(n => n.id === el.dataset.id);
-        if (n) { n.x = x; n.y = y; }
+        const dx = side === 'left' ? ev.clientX - x0 : x0 - ev.clientX;
+        const next = Math.max(220, Math.min(560, w0 + dx));
+        S.rails = Object.assign({}, S.rails || RAIL_DEFAULT, { [side]: Math.round(next) });
+        applyRailWidths();
+      };
+      const up = () => {
+        sp.classList.remove('on');
+        stage.classList.remove('resizing');
+        try { sp.releasePointerCapture(e.pointerId); } catch (_) {}
+        sp.removeEventListener('pointermove', move);
+        sp.removeEventListener('pointerup', up);
+        saveRailWidths();
+        renderNodes();
         drawWires();
       };
-      const up = ev => {
-        el.classList.remove('dragging');
-        try { el.releasePointerCapture(ev.pointerId); } catch (_) {}
-        el.removeEventListener('pointermove', move);
-        el.removeEventListener('pointerup', up);
-      };
-      el.addEventListener('pointermove', move);
-      el.addEventListener('pointerup', up);
+      sp.addEventListener('pointermove', move);
+      sp.addEventListener('pointerup', up);
+    });
+    sp.addEventListener('dblclick', () => {
+      S.rails = Object.assign({}, RAIL_DEFAULT);
+      applyRailWidths();
+      saveRailWidths();
+      drawWires();
     });
   });
+}
+
+// 节点拖拽：监听挂在 window 上，指针滑出节点（尤其滑到图片上）也不会中断。
+function startNodeDrag(e, el) {
+  if (innerWidth <= 1100) return;
+  if (e.button !== 0) return;
+  if (e.target.closest('button,textarea,input,select,.chip,a')) return;
+  e.preventDefault();
+  const box = $('#nodes').getBoundingClientRect();
+  const r = el.getBoundingClientRect();
+  const z = S.zoom || 1;
+  // 屏幕位移换算回画布坐标，缩放后拖动才不会「跟手但跑偏」。
+  const ox = (e.clientX - r.left) / z, oy = (e.clientY - r.top) / z;
+  const node = S.nodes.find(n => n.id === el.dataset.id);
+  const startX = node ? node.x : 0, startY = node ? node.y : 0;
+  let moved = false;
+  el.classList.add('dragging');
+  document.body.classList.add('node-dragging');
+
+  const move = ev => {
+    if (Math.abs(ev.clientX - e.clientX) > 2 || Math.abs(ev.clientY - e.clientY) > 2) moved = true;
+    const x = Math.max(0, Math.min(box.width / z - NODE_W, startX + (ev.clientX - e.clientX) / z));
+    const y = Math.max(0, Math.min(box.height / z - 40, startY + (ev.clientY - e.clientY) / z));
+    el.style.left = Math.round(x) + 'px';
+    el.style.top = Math.round(y) + 'px';
+    if (node) { node.x = Math.round(x); node.y = Math.round(y); }
+    drawWires();
+  };
+  const up = () => {
+    el.classList.remove('dragging');
+    document.body.classList.remove('node-dragging');
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', up);
+    window.removeEventListener('pointercancel', up);
+    if (moved) saveCache();
+  };
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', up);
+  window.addEventListener('pointercancel', up);
 }
 
 function renderAll() {
