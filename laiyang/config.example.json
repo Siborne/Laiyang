@@ -1,0 +1,45 @@
+{
+  "_readme": "复制为 config.json 后填写。密钥只留在本机，不提交。default 决定默认后端；mock 可离线演示。",
+  "default": "mock",
+  "providers": {
+    "mock": {
+      "type": "mock",
+      "label": "离线演示（本地预设）",
+      "bg_dir": "../.image_gen/laiyang-teacup"
+    },
+    "gateway": {
+      "type": "openai_compat",
+      "label": "OpenAI 兼容网关",
+      "base_url": "https://api.openai.com/v1",
+      "api_key": "sk-...",
+      "model": "gpt-image-1",
+      "image_edit_model": "gpt-image-1",
+      "response_format": "b64_json",
+      "timeout": 300
+    },
+    "gemini": {
+      "type": "gemini",
+      "label": "Gemini 图像（多参考图）",
+      "base_url": "https://generativelanguage.googleapis.com/v1beta",
+      "api_key": "",
+      "model": "gemini-2.5-flash-image",
+      "timeout": 300
+    },
+    "local_comfy": {
+      "type": "comfyui",
+      "label": "本地 ComfyUI（图生图）",
+      "base_url": "http://127.0.0.1:8188",
+      "workflow_path": "C:/path/to/workflow_api.json",
+      "timeout": 600
+    },
+    "custom": {
+      "type": "template",
+      "label": "自定义 HTTP 服务",
+      "url": "https://your-endpoint",
+      "api_key": "",
+      "headers": {},
+      "body": "{\"prompt\":\"{prompt}\",\"size\":\"{size}\",\"negative_prompt\":\"{negative}\",\"image\":\"{ref_images}\"}",
+      "result_path": "data.0.b64_json"
+    }
+  }
+}

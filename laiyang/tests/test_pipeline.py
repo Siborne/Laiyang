@@ -1,0 +1,245 @@
+# -*- coding: utf-8 -*-
+"""来样 LAIYANG · 管线与接口最小测试（标准库 unittest，无额外依赖）
+
+运行：
+    python -m unittest discover -s laiyang/tests -v
+"""
+
+import io
+import json
+import os
+import subprocess
+import sys
+import time
+import unittest
+import urllib.error
+import urllib.request
+
+from PIL import Image
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, ROOT)
+
+import figures  # noqa: E402
+import pipeline  # noqa: E402
+import trust  # noqa: E402
+
+
+def solid_png(size=(200, 200), color=(180, 40, 40), alpha=255):
+    """带透明边的实心主体：外圈透明，内部不透明。"""
+    im = Image.new("RGBA", size, color + (0,))
+    margin = max(1, min(size) // 10)
+    inner = Image.new("RGBA", (max(1, size[0] - margin * 2), max(1, size[1] - margin * 2)),
+                      color + (alpha,))
+    im.paste(inner, (margin, margin))
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def opaque_png(size=(200, 200), color=(180, 40, 40)):
+    im = Image.new("RGB", size, color)
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def bg_png(size=(1024, 1024), color=(30, 30, 30)):
+    im = Image.new("RGB", size, color)
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    return buf.getvalue()
+
+
+class ComposeTests(unittest.TestCase):
+    def test_subject_never_exceeds_canvas(self):
+        """超高主体必须回缩到画布内，不能出现负坐标。"""
+        subj = solid_png((100, 2000))
+        out, place = pipeline.compose(bg_png(), subj, scene="ceramic_daily",
+                                      scale=2.0, base_y=1024)
+        self.assertGreaterEqual(place["x"], 0)
+        self.assertGreaterEqual(place["y"], 0)
+        self.assertLessEqual(place["x"] + place["w"], 1024)
+        self.assertLessEqual(place["y"] + place["h"], 1024)
+        self.assertEqual(Image.open(io.BytesIO(out)).size, (1024, 1024))
+
+    def test_opaque_subject_rejected(self):
+        """没有透明通道的主体必须拒绝，避免把原图白底贴进场景。"""
+        with self.assertRaises(RuntimeError):
+            pipeline.compose(bg_png(), opaque_png(), scene="ceramic_daily")
+
+    def test_verify_reports_zero_diff_for_untouched_subject(self):
+        subj = solid_png((300, 300), (200, 60, 40))
+        out, place = pipeline.compose(bg_png(), subj, scene="ceramic_daily",
+                                      scale=0.4, base_y=800)
+        v = pipeline.verify(out, subj, place)
+        self.assertEqual(v["max_pixel_diff"], 0)
+        self.assertEqual(v["exact_match_ratio"], 1.0)
+        self.assertEqual(v["verdict"], "可上架")
+
+    def test_all_slots_render_with_each_subject(self):
+        """5 个品类主体 × 8 图位全部可合成，且比例正确。"""
+        subjects = pipeline.subject_library()
+        self.assertGreaterEqual(len(subjects), 5)
+        for subj in subjects:
+            if not subj["alpha"]:
+                continue
+            with open(subj["path"], "rb") as f:
+                data = f.read()
+            for slot in figures.SLOTS:
+                size = figures.size_for(slot)
+                out, place = pipeline.compose(bg_png(size), data,
+                                              scene=figures.slot_scene_key(subj["cat"], slot))
+                v = pipeline.verify(out, data, place)
+                self.assertEqual(v["max_pixel_diff"], 0, "%s/%s" % (subj["key"], slot))
+                self.assertEqual(Image.open(io.BytesIO(out)).size, size)
+
+
+class TrustTests(unittest.TestCase):
+    def test_material_overclaim_blocked(self):
+        r = trust.audit("ceramic", ["骨瓷"], ["hero"])
+        self.assertFalse(r["ok"])
+        self.assertIn("material", [i["type"] for i in r["issues"]])
+
+    def test_size_claim_without_size_slot_warns(self):
+        r = trust.audit("ceramic", ["口径 9.5cm"], ["hero"])
+        self.assertTrue(r["ok"])
+        self.assertIn("size", [i["type"] for i in r["issues"]])
+
+    def test_absolute_claim_blocked(self):
+        r = trust.audit("apparel", ["全网最低价"], ["hero"])
+        self.assertFalse(r["ok"])
+        self.assertIn("absolute", [i["type"] for i in r["issues"]])
+
+    def test_unknown_selling_point_blocked(self):
+        r = trust.audit("tea", ["包治百病"], ["hero"],
+                        allowed_points=["高山原料", "汤色明亮"])
+        self.assertFalse(r["ok"])
+        self.assertIn("added", [i["type"] for i in r["issues"]])
+
+    def test_normal_points_pass(self):
+        r = trust.audit("ceramic", ["手工描金", "釉面通透"], ["hero", "detail"],
+                        allowed_points=["手工描金", "釉面通透"])
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["issues"], [])
+
+    def test_conflict_detected(self):
+        r = trust.audit("ceramic", ["手工描金", "9.9"], ["hero"])
+        self.assertTrue(r["conflicts"])
+
+    def test_motif_replica_claim_blocked(self):
+        r = trust.audit("craft", ["礼盒装"], ["gift"], motif_name="荔枝",
+                        user_prompt="要文物同款")
+        self.assertFalse(r["ok"])
+        self.assertIn("motif", [i["type"] for i in r["issues"]])
+
+
+class ApiTests(unittest.TestCase):
+    PORT = "8931"
+
+    @classmethod
+    def setUpClass(cls):
+        env = dict(os.environ, LAIYANG_PORT=cls.PORT, PYTHONIOENCODING="utf-8")
+        cls.proc = subprocess.Popen([sys.executable, "server.py"], cwd=ROOT, env=env,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        for _ in range(60):
+            try:
+                cls.get("/api/state")
+                return
+            except Exception:
+                time.sleep(0.25)
+        raise RuntimeError("服务未启动")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.proc.terminate()
+        try:
+            cls.proc.wait(5)
+        except Exception:
+            cls.proc.kill()
+
+    @classmethod
+    def get(cls, path):
+        with urllib.request.urlopen("http://127.0.0.1:%s%s" % (cls.PORT, path), timeout=30) as r:
+            return json.loads(r.read().decode("utf-8"))
+
+    @classmethod
+    def post(cls, path, body):
+        req = urllib.request.Request(
+            "http://127.0.0.1:%s%s" % (cls.PORT, path),
+            data=json.dumps(body).encode("utf-8"),
+            headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=300) as r:
+            return json.loads(r.read().decode("utf-8"))
+
+    def test_state_has_slots_and_libraries(self):
+        st = self.get("/api/state")
+        self.assertEqual(len(st["categories"]), 5)
+        self.assertEqual(len(st["slots"]), 8)
+        self.assertTrue(all(c["subjects"] for c in st["categories"]))
+        self.assertTrue(any(s["alpha"] for c in st["categories"] for s in c["subjects"]))
+
+    def test_order_blocks_unverified_claim(self):
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            self.post("/api/order", {
+                "category": "ceramic", "slots": ["hero"], "selling_points": ["骨瓷"],
+                "subject_path": "laiyang/assets/subjects/subj-ceramic.png", "provider": "mock"})
+        self.assertEqual(cm.exception.code, 422)
+        body = json.loads(cm.exception.read().decode("utf-8"))
+        self.assertIn("material", [i["type"] for i in body["audit"]["issues"]])
+
+    def test_order_regenerate_export(self):
+        st = self.get("/api/state")
+        cat = st["categories"][0]
+        subj = next(s for s in cat["subjects"] if s["alpha"])
+        r = self.post("/api/order", {
+            "category": cat["key"], "subject_path": subj["rel"],
+            "slots": ["hero", "detail"], "selling_points": cat["points"][:2],
+            "provider": "mock", "sku": "TEST-API", "narrative": "standard"})
+        self.assertTrue(r["ok"])
+        self.assertEqual(len(r["items"]), 2)
+        for it in r["items"]:
+            self.assertEqual(it["verify"]["max_pixel_diff"], 0)
+            self.assertEqual(it["verify"]["verdict"], "可上架")
+            self.assertTrue(it["name"].startswith("TEST-API_"))
+        regen = self.post("/api/regenerate", {"id": r["id"], "slot": "hero", "provider": "mock"})
+        self.assertTrue(regen["ok"])
+        exp = self.post("/api/export", {"id": r["id"]})
+        self.assertTrue(exp["ok"])
+        self.assertTrue(exp["name"].endswith(".zip"))
+        orders = self.get("/api/orders")
+        self.assertTrue(any(o["id"] == r["id"] for o in orders["items"]))
+
+    def test_modes_and_reference_images(self):
+        """lock / i2i / t2i 三种模式都必须可用，且 i2i 真的收到多张参考图。"""
+        st = self.get("/api/state")
+        self.assertEqual([m["key"] for m in st["modes"]], ["lock", "i2i", "t2i"])
+        self.assertTrue(st["slots"][0]["preset"])
+        self.assertTrue(st["cameras"][0]["preset"])
+        self.assertTrue(st["lights"][0]["preset"])
+        self.assertTrue(st["motif_presets"][0]["rel"])
+
+        cat = st["categories"][0]
+        subj = next(s for s in cat["subjects"] if s["alpha"])
+        base = {
+            "category": cat["key"], "subject_path": subj["rel"],
+            "slots": ["hero"], "selling_points": cat["points"][:1],
+            "provider": "mock", "camera": "front", "light": "natural",
+            "narrative": "standard",
+        }
+        for mode in ("lock", "i2i", "t2i"):
+            r = self.post("/api/order", dict(base, mode=mode))
+            self.assertTrue(r["ok"], mode)
+            item = r["items"][0]
+            self.assertEqual(item["verify"]["mode"], mode)
+            if mode == "i2i":
+                self.assertGreaterEqual(len(item["verify"]["refs"]), 4)
+                roles = {x["role"] for x in item["verify"]["refs"]}
+                self.assertTrue({"subject", "slot", "camera", "light"} <= roles)
+            if mode == "t2i":
+                self.assertEqual(item["verify"]["refs"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

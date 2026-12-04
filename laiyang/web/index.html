@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>来样 LAIYANG · 一件商品，一套可上架的图</title>
+<meta name="description" content="来样 LAIYANG：上传一张商品照，勾选卖点，输出一套按电商图位排好序的商品图。商品本体像素不进入生成模型。">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23B33A2B'/%3E%3Ctext x='16' y='23' font-size='19' text-anchor='middle' fill='%23fff' font-family='serif'%3E样%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="/web/style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <a class="brand" href="#" data-nav="work">
+    <span class="mark">样</span>
+    <b>来样</b><span class="latin">LAIYANG</span>
+  </a>
+  <nav class="nav">
+    <a href="#" data-view="work" class="on">递样台</a>
+    <a href="#" data-view="gallery">图集</a>
+    <a href="#" data-view="motifs">母题库</a>
+    <a href="#" data-view="orders">来样单</a>
+    <a href="#" data-view="history">三百年</a>
+    <a href="#" data-view="shelf" class="nav-extra">货架</a>
+  </nav>
+  <div class="top-right">
+    <span class="pill"><span class="dot" id="dot"></span><span id="provPill">离线演示</span></span>
+    <button class="icon-btn" id="btnSet" title="设置" aria-label="设置">⚙</button>
+  </div>
+</header>
+
+<main>
+
+<!-- ============ 递样台 ============ -->
+<section class="view on" id="view-work">
+  <div class="stage">
+    <aside class="rail">
+      <section class="group">
+        <div class="g-head"><span class="g-no">00</span><span class="g-title">品类</span></div>
+        <div class="cats" id="catBox"></div>
+      </section>
+
+      <section class="group">
+        <div class="g-head"><span class="g-no">01</span><span class="g-title">商品主体</span>
+          <button class="g-act" id="btnUploadAct">上传照片</button>
+          <input type="file" id="fileInput" accept="image/*" hidden>
+        </div>
+        <div class="subject">
+          <div class="ph"><img id="thumb" alt="商品主体"></div>
+          <div class="tx">
+            <b id="subjectName">—</b>
+            <small id="subjectMeta">—</small>
+          </div>
+          <button class="x" id="btnDemo" title="使用演示资产">↺</button>
+        </div>
+        <div class="subj-lib" id="subjectLib"></div>
+        <p class="hint" id="cutHint">商品本体像素被锁定，此后只生成背景与光影。</p>
+        <div class="mini-kv"><span>主体尺寸</span><b id="subjectSize">—</b></div>
+      </section>
+
+      <section class="group">
+        <div class="g-head"><span class="g-no">02</span><span class="g-title">卖点</span>
+          <span class="count" id="spCount">0</span>
+          <button class="g-act" id="spClear">清空</button>
+        </div>
+        <div class="chips" id="spChips"></div>
+        <p class="hint">建议 3–5 个。卖点会进入背景提示词，并触发诚信校验。</p>
+      </section>
+
+      <section class="group">
+        <div class="g-head"><span class="g-no">03</span><span class="g-title">图位</span>
+          <span class="count" id="slotCount">0</span>
+        </div>
+        <div class="slots" id="slotBox"></div>
+        <div class="slot-ref" id="slotRefBox">
+          <div class="ref-head"><span>当前图位模板</span>
+            <button class="g-act" id="btnSlotRefUp">上传自己的模板</button>
+            <input type="file" id="slotRefFile" accept="image/*" hidden>
+          </div>
+          <div class="ref-thumb" id="slotRefThumb"></div>
+          <p class="hint" id="slotRefHint">预设只是构图示意；图生图时会作为第 2 张参考图送入模型。</p>
+        </div>
+      </section>
+
+      <section class="group">
+        <div class="g-head"><span class="g-no">04</span><span class="g-title">叙事 / 机位 / 光位</span>
+          <span class="mode-pill" id="modePill">像素锁定</span>
+        </div>
+        <div class="narr" id="narrBox"></div>
+        <div class="ref-pair">
+          <div class="ref-slot" data-kind="camera">
+            <div class="ref-slot-top"><span>机位参考</span><button class="mini" data-up="camera">换图</button></div>
+            <div class="ref-slot-img" id="cameraRefThumb"></div>
+            <select id="camera"></select>
+          </div>
+          <div class="ref-slot" data-kind="light">
+            <div class="ref-slot-top"><span>光位参考</span><button class="mini" data-up="light">换图</button></div>
+            <div class="ref-slot-img" id="lightRefThumb"></div>
+            <select id="light"></select>
+          </div>
+        </div>
+        <div class="mode-row" id="modeBox"></div>
+        <div class="sel-row">
+          <label class="sel"><span>画幅</span><select id="ratio"></select></label>
+          <label class="sel"><span>SKU</span><input id="sku" value="LAIYANG-001" maxlength="24"></label>
+        </div>
+      </section>
+
+      <section class="group">
+        <div class="g-head"><span class="g-no">05</span><span class="g-title">母题纹样</span>
+          <button class="g-act" id="btnMotifUp">上传</button>
+          <input type="file" id="motifFile" accept="image/*" hidden>
+        </div>
+        <div class="chips" id="motifChips"></div>
+        <div class="motif-row">
+          <img class="motif-thumb" id="motifThumb" alt="纹样">
+          <span class="hint" style="margin:0;flex:1">只叠在背景层，不碰商品像素。</span>
+          <button class="chip sm" id="btnMotifClear">清除</button>
+        </div>
+        <div class="motif-presets" id="motifPresets"></div>
+      </section>
+
+      <section class="group">
+        <div class="g-head"><span class="g-no">06</span><span class="g-title">补充要求</span></div>
+        <textarea id="userPrompt" maxlength="300" placeholder="例：整体再亮一点；背景换成浅灰水泥墙；加一点晨雾"></textarea>
+        <div class="counter"><span id="promptCount">0</span>/300</div>
+      </section>
+    </aside>
+
+    <section class="canvas">
+      <div class="c-head">
+        <div class="tabs">
+          <button class="on" data-tab="board">编排</button>
+          <button data-tab="gallery">图集</button>
+        </div>
+        <div class="c-tools">
+          <button class="tbtn" id="btnExport">整包导出</button>
+          <button class="tbtn" id="btnFocus">专注</button>
+        </div>
+      </div>
+
+      <div class="board" id="board">
+        <svg class="wire" id="wire" preserveAspectRatio="none"></svg>
+        <div class="nodes" id="nodes">
+          <div class="node" data-node="1">
+            <span class="n-no">1</span>
+            <div class="n-title">商品主体</div>
+            <div class="n-body"><img id="nodeThumb" alt="商品主体"></div>
+            <div class="n-cap">像素已锁定 · 不参与生成</div>
+          </div>
+          <div class="node" data-node="2">
+            <span class="n-no">2</span>
+            <div class="n-title">卖点卡</div>
+            <div class="n-body fill"><div class="chips" id="nodeSp"></div></div>
+            <div class="n-cap">写入背景提示词</div>
+          </div>
+          <div class="node" data-node="3">
+            <span class="n-no">3</span>
+            <div class="n-title">叙事与光线</div>
+            <div class="n-body fill"><div class="kv" id="nodeScene"></div></div>
+            <div class="n-cap" id="nodeNarr">背景与光影层</div>
+          </div>
+          <div class="node out" data-node="4">
+            <span class="n-no zhu">4</span>
+            <div class="n-title">成套输出</div>
+            <div class="n-body center">
+              <div><div class="serif big" id="outCount">0</div><div class="muted">张 · 1 套图</div></div>
+            </div>
+            <div class="n-cap"><b>发样</b> → 生成 → 合成 → 校验</div>
+          </div>
+        </div>
+        <div class="drag-tip">拖动卡片可自由编排 · 连线随动</div>
+      </div>
+
+      <div class="gallery-wrap" id="galleryWrap">
+        <div class="gallery-head">
+          <div><b>成套样张</b><span id="galleryMeta">发样后按图位顺序揭晓</span></div>
+          <button class="tbtn" id="btnExport2">导出 ZIP</button>
+        </div>
+        <div class="gallery" id="gallery"></div>
+        <div class="empty" id="galleryEmpty">
+          <div><span class="big serif">图 集</span>点右下「发样」，成套样张在此依次揭晓</div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="rail right">
+      <div class="api">
+        <span class="dot" id="apiDot"></span>
+        <div class="info">
+          <small>生图后端</small>
+          <select id="provider"></select>
+        </div>
+        <button class="set" id="btnSet2">设置</button>
+      </div>
+
+      <section class="group">
+        <div class="g-head"><span class="g-title">来样单摘要</span></div>
+        <div class="kv">
+          <div class="row"><span>主体</span><b id="sumSubject">—</b></div>
+          <div class="row"><span>卖点</span><b id="sumPoints">—</b></div>
+          <div class="row"><span>叙事</span><b id="sumNarr">—</b></div>
+          <div class="row"><span>图位</span><b id="sumSlots">—</b></div>
+          <div class="row"><span>后端</span><b id="provState">—</b></div>
+        </div>
+        <div class="slot-preview" id="slotPreview"></div>
+      </section>
+
+      <section class="group audit">
+        <div class="g-head">
+          <span class="dot" id="auditDot"></span>
+          <span class="g-title">诚信校验</span>
+          <b class="audit-state" id="auditTitle">检查中</b>
+        </div>
+        <div class="audit-list" id="auditList"></div>
+      </section>
+
+      <div class="cta">
+        <div class="lead">将生成 <b id="willGen">0</b> 张 · 单套约 60–90 秒</div>
+        <button class="primary" id="btnOrder"><span class="spin"></span><span>发样</span></button>
+        <div class="status" id="status">就绪</div>
+      </div>
+    </aside>
+  </div>
+</section>
+
+<!-- ============ 图集 ============ -->
+<section class="view" id="view-gallery">
+  <div class="page">
+    <header class="page-head">
+      <div>
+        <p class="kicker">OUTPUT SET</p>
+        <h1>成套样张</h1>
+        <p class="sub">按电商图位排序，每张带合规章与真实尺寸。单张可重出，不重跑整套。</p>
+      </div>
+      <div class="page-act">
+        <button class="tbtn" id="btnShelf" onclick="document.querySelector('[data-view=shelf]').click()">货架模拟</button>
+        <button class="tbtn" id="btnExport3">整包导出</button>
+        <button class="tbtn" onclick="document.querySelector('[data-view=work]').click()">回递样台</button>
+      </div>
+    </header>
+    <div class="gallery big" id="galleryPage"></div>
+    <div class="empty" id="galleryPageEmpty"><div><span class="big serif">尚 无 样 张</span>先回递样台发一次样</div></div>
+  </div>
+</section>
+
+<!-- ============ 货架 / A-B ============ -->
+<section class="view" id="view-shelf">
+  <div class="page">
+    <header class="page-head">
+      <div><p class="kicker">SHELF TEST</p><h1>货架模拟</h1>
+        <p class="sub">把成品放回 200×200 的搜索结果位，检查小图还能不能看清卖点。</p></div>
+      <button class="tbtn" onclick="document.querySelector('[data-view=gallery]').click()">回图集</button>
+    </header>
+    <div class="shelf-wrap">
+      <div class="phone">
+        <div class="phone-bar"><span>9:41</span><span>搜索「白瓷杯」</span></div>
+        <div class="shelf-row"><img id="shelfHero" alt="货架主图"><div><b>来样 LAIYANG</b><small>¥ 168 起 · 广州发货</small><p>高温白瓷 · 手工描金 · 礼盒装</p></div></div>
+        <div class="shelf-grid" id="shelfGrid"></div>
+      </div>
+      <div class="ab">
+        <h2>同一商品，四种卖法</h2>
+        <p class="sub">外销复古 / 国潮礼赠 / 日常餐桌 / 工艺溯源。选两套并排，比较人群与语气。</p>
+        <div class="ab-grid" id="abGrid"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 母题库 ============ -->
+<section class="view" id="view-motifs">
+  <div class="page">
+    <header class="page-head">
+      <div><p class="kicker">MOTIF ARCHIVE</p><h1>华商母题库</h1>
+        <p class="sub">纹样不是贴花纹，而是文化母题。它决定这张图讲哪一种吉祥、哪一类人群。</p></div>
+    </header>
+    <div class="motif-grid">
+      <article><span class="m-seal">荔</span><h3>荔枝 · 丰饶</h3><p>岭南盛夏的果实，谐音「利」，在广彩与侨批里都象征生意顺遂、家族繁盛。</p><small>适用：农产品 / 礼赠 / 节庆</small></article>
+      <article><span class="m-seal">佛</span><h3>佛手 · 吉祥</h3><p>佛手柑形似合掌，取「福寿」之意。外销瓷上常与寿桃、石榴同框。</p><small>适用：茶叶 / 陶瓷 / 礼盒</small></article>
+      <article><span class="m-seal">荷</span><h3>荷莲 · 清雅</h3><p>出淤泥而不染，是文人瓷与茶器最常用的品格隐喻，适合克制的浅色叙事。</p><small>适用：茶器 / 文创 / 日常</small></article>
+      <article><span class="m-seal">石</span><h3>石榴 · 和合</h3><p>多籽，寓意多子多福。广彩常以「榴开百子」入画，适合婚庆与家族礼赠。</p><small>适用：礼赠 / 家居 / 婚庆</small></article>
+      <article><span class="m-seal">蝶</span><h3>蝴蝶飞鸟 · 自由</h3><p>外销瓷上的西洋蝶纹，是十三行时期中西纹样融合的直接证据。</p><small>适用：服饰 / 文创 / 年轻线</small></article>
+      <article><span class="m-seal">金</span><h3>金线织法 · 工艺</h3><p>广彩「织金」把金彩织进画面，是它区别于其他彩瓷的核心工艺标识。</p><small>适用：陶瓷 / 高端礼赠</small></article>
+      <article><span class="m-seal">窗</span><h3>满洲窗格 · 秩序</h3><p>岭南骑楼的彩色玻璃窗格，几何秩序强，适合做背景分割与版式骨架。</p><small>适用：文创 / 包装 / 空间</small></article>
+      <article><span class="m-seal">批</span><h3>侨批印章 · 信用</h3><p>侨批是汇款与家书合一的凭证，朱红印章代表「钱到、话到、信用到」。</p><small>适用：礼赠 / 食品 / 老字号</small></article>
+    </div>
+    <div class="note-box">
+      <b>使用边界</b>
+      <p>母题只作为背景层纹理与叙事语气出现，不覆盖、不改写商品本体纹样。涉及「文物同款」「1:1 复刻」的表述会被诚信校验拦截。</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 来样单 ============ -->
+<section class="view" id="view-orders">
+  <div class="page">
+    <header class="page-head">
+      <div><p class="kicker">ORDER ARCHIVE</p><h1>我的来样单</h1>
+        <p class="sub">同一主体换叙事可一键重出；槽位、卖点、机位、光位都存下来了。</p></div>
+      <button class="tbtn" onclick="document.querySelector('[data-view=work]').click()">新建来样单</button>
+    </header>
+    <div class="order-grid" id="orderList"></div>
+  </div>
+</section>
+
+<!-- ============ 三百年 ============ -->
+<section class="view" id="view-history">
+  <div class="page history">
+    <header class="page-head">
+      <div><p class="kicker">THREE HUNDRED YEARS</p><h1>三百年来样史</h1>
+        <p class="sub">从十三行码头到今天的电商图位，同一条商业逻辑，换了一套工具。</p></div>
+    </header>
+    <div class="timeline">
+      <div class="tl-item"><span class="year">1685</span><div><h3>粤海关设立</h3><p>广州成为对外贸易口岸，外商带着样货与纹样图册上岸，找本地工匠「来样加工」。</p></div></div>
+      <div class="tl-item"><span class="year">1757</span><div><h3>一口通商</h3><p>十三行成为唯一对外通商口岸。广彩、丝绸、茶叶从这里装船，纹样按外商来样定制。</p></div></div>
+      <div class="tl-item"><span class="year">1868</span><div><h3>USG 幸运瓷</h3><p>一位美国船长在广州定制「USG」纹样瓷器，赠予格兰特总统夫妇。来样加工进入私人高端定制。</p></div></div>
+      <div class="tl-item"><span class="year">1900s</span><div><h3>侨批与商号</h3><p>侨批印章、商号票据构成岭南商业的信用体系。朱红印章成为「可追溯」的视觉符号。</p></div></div>
+      <div class="tl-item"><span class="year">2026</span><div><h3>来样 LAIYANG</h3><p>商户递一张商品照，AI 出整套电商图位。商品本体像素不进入生成模型，保真由架构保证。</p></div></div>
+    </div>
+    <div class="manifesto">
+      <p>三百年前，外商递样，工匠出样。</p>
+      <p>今天，商户递样，AI 出图。</p>
+      <b>来样，是把「定制」重新还给小商户。</b>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<!-- 设置弹窗 -->
+<div class="modal" id="modal">
+  <div class="modal-box">
+    <header><b>生图后端设置</b><button class="x" id="btnCloseModal">×</button></header>
+    <p class="hint">密钥只写入本机 <code>laiyang/config.json</code>，不会上传。默认 mock 可离线演示。</p>
+    <textarea id="cfgJson" spellcheck="false"></textarea>
+    <footer><button class="tbtn" id="btnCloseModal2" onclick="document.getElementById('btnCloseModal').click()">取消</button>
+      <button class="primary sm" id="btnSaveCfg">保存配置</button></footer>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+<script src="/web/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,7 @@
+pillow>=10.0
+numpy>=1.26
+
+# 可选：复杂背景抠像（首次运行会下载约 1GB 模型，默认不启用）
+# 启用方式：LAIYANG_REMBG=1 python server.py
+# rembg>=2.0
+# onnxruntime>=1.17
