@@ -16,7 +16,8 @@
     <b>来样</b><span class="latin">LAIYANG</span>
   </a>
   <nav class="nav">
-    <a href="#" data-view="work" class="on">递样台</a>
+    <a href="#" data-view="library">素材库</a>
+    <a href="#" data-view="work">工作台</a>
     <a href="#" data-view="gallery">图集</a>
     <a href="#" data-view="motifs">母题库</a>
     <a href="#" data-view="orders">来样单</a>
@@ -30,6 +31,26 @@
 </header>
 
 <main>
+
+<!-- ============ 素材库（首屏） ============ -->
+<section class="view on" id="view-library">
+  <div class="page lib-page">
+    <header class="lib-hero">
+      <div>
+        <p class="kicker">MATERIAL LIBRARY</p>
+        <h1>素材库</h1>
+        <p class="sub">先挑素材，再进工作台。机位、光位、背景、纹样、构图、商品，六类都能点进去看图选。</p>
+      </div>
+      <button class="primary lib-go" id="btnGoWork">进入工作台 →</button>
+    </header>
+    <div class="lib-cats" id="libCats"></div>
+    <div class="lib-bar">
+      <div class="lib-tabs" id="libTabs"></div>
+      <div class="lib-count" id="libCount"></div>
+    </div>
+    <div class="lib-grid" id="libGrid"></div>
+  </div>
+</section>
 
 <!-- ============ 递样台 ============ -->
 <section class="view on" id="view-work">
@@ -282,14 +303,43 @@
 
 </main>
 
-<!-- 设置弹窗 -->
+<!-- 设置弹窗：客户自己填服务商 / 地址 / 密钥 / 模型 -->
 <div class="modal" id="modal">
-  <div class="modal-box">
-    <header><b>生图后端设置</b><button class="x" id="btnCloseModal">×</button></header>
-    <p class="hint">密钥只写入本机 <code>laiyang/config.json</code>，不会上传。默认 mock 可离线演示。</p>
-    <textarea id="cfgJson" spellcheck="false"></textarea>
-    <footer><button class="tbtn" id="btnCloseModal2" onclick="document.getElementById('btnCloseModal').click()">取消</button>
-      <button class="primary sm" id="btnSaveCfg">保存配置</button></footer>
+  <div class="modal-box set">
+    <header>
+      <b>生图 API 设置</b>
+      <button class="x" id="btnCloseModal">×</button>
+    </header>
+    <div class="set-body">
+      <div class="set-sec">服务商</div>
+      <div class="prov" id="provPick"></div>
+
+      <div class="set-sec">连接</div>
+      <label class="fld">
+        <span>模型地址 Base URL</span>
+        <input id="cfgBase" spellcheck="false" autocomplete="off" placeholder="https://ark.cn-beijing.volces.com/api/v3">
+      </label>
+      <label class="fld">
+        <span>API Key</span>
+        <span class="kw">
+          <input id="cfgKey" type="password" spellcheck="false" autocomplete="off" placeholder="粘贴你的密钥">
+          <button class="sm ghost" type="button" id="cfgEye">显示</button>
+        </span>
+      </label>
+      <label class="fld">
+        <span>模型名 Model</span>
+        <input id="cfgModel" spellcheck="false" autocomplete="off" list="cfgModels" placeholder="doubao-seedream-5-0-flash-260915">
+        <datalist id="cfgModels"></datalist>
+      </label>
+      <p class="set-note">密钥只写到本机 <code>laiyang/config.json</code>，不会上传到任何服务器。公共电脑用完请点「清除密钥」。</p>
+      <p class="set-msg" id="cfgMsg" aria-live="polite"></p>
+    </div>
+    <footer>
+      <button class="tbtn" id="cfgClear">清除密钥</button>
+      <span class="sp"></span>
+      <button class="tbtn" id="cfgTest">测试连接</button>
+      <button class="primary sm" id="btnSaveCfg">保存</button>
+    </footer>
   </div>
 </div>
 

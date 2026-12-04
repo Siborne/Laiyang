@@ -240,14 +240,28 @@ class ApiTests(unittest.TestCase):
     def test_library_has_ai_presets(self):
         """机位/光位/背景/纹样都应有成组预设图，而不是只有文字。"""
         lib = self.get("/api/state")["library"]
-        self.assertGreaterEqual(len(lib["cameras"]), 8)
-        self.assertGreaterEqual(len(lib["lights"]), 6)
+        self.assertGreaterEqual(len(lib["cameras"]), 15)
+        self.assertGreaterEqual(len(lib["lights"]), 16)
         self.assertGreaterEqual(len(lib["backgrounds"]), 12)
         self.assertGreaterEqual(len(lib["motifs"]), 8)
         self.assertGreaterEqual(len(lib["slots"]), 8)
         for group in ("cameras", "lights", "backgrounds", "motifs", "slots"):
             self.assertTrue(all(x["rel"] for x in lib[group]), group)
         self.assertTrue(lib["background_groups"])
+
+    def test_each_category_has_six_subjects(self):
+        """每个品类至少 6 个可选预设商品，不能只有一张演示图。"""
+        st = self.get("/api/state")
+        for cat in st["categories"]:
+            self.assertGreaterEqual(len(cat["subjects"]), 6, cat["key"])
+            self.assertTrue(all(s["alpha"] for s in cat["subjects"]), cat["key"])
+
+    def test_config_hides_api_key(self):
+        """配置接口不能回传密钥明文，只能告诉前端「填没填」。"""
+        cfg = self.get("/api/config")
+        for name, item in cfg["providers"].items():
+            self.assertNotIn("api_key", item, name)
+            self.assertIn("has_key", item, name)
 
 
 if __name__ == "__main__":

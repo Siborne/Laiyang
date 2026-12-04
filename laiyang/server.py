@@ -336,7 +336,13 @@ class Handler(BaseHTTPRequestHandler):
             with open(p, "rb") as f:
                 return self._send(200, f.read(), ctype)
         if u.path == "/api/config":
-            return self._send(200, prov_mod.load_config())
+            cfg = prov_mod.load_config()
+            safe = {"default": cfg.get("default"), "providers": {}}
+            for name, item in (cfg.get("providers") or {}).items():
+                clean = {k: v for k, v in item.items() if k != "api_key"}
+                clean["has_key"] = bool(item.get("api_key"))
+                safe["providers"][name] = clean
+            return self._send(200, safe)
         return self._send(404, {"error": "no route"})
 
     # ---------- POST ----------
@@ -352,7 +358,13 @@ class Handler(BaseHTTPRequestHandler):
             if data.get("default"):
                 cfg["default"] = data["default"]
             prov_mod.save_config(cfg)
-            return self._send(200, {"ok": True, "config": cfg})
+            # 密钥不回传明文，前端只需要知道「填没填」。
+            safe = {"default": cfg.get("default"), "providers": {}}
+            for name, item in (cfg.get("providers") or {}).items():
+                clean = {k: v for k, v in item.items() if k != "api_key"}
+                clean["has_key"] = bool(item.get("api_key"))
+                safe["providers"][name] = clean
+            return self._send(200, {"ok": True, "config": safe})
 
         if u.path == "/api/motif":
             b64 = data.get("image") or ""
@@ -423,6 +435,9 @@ class Handler(BaseHTTPRequestHandler):
                                                data.get("user_prompt") or "",
                                                allowed_points=allowed))
 
+        if u.path == "/api/test":
+            return self._handle_test(data)
+
         if u.path == "/api/order":
             return self._handle_order(data)
 
@@ -435,6 +450,53 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(404, {"error": "no route"})
 
     # ---------- 出图 ----------
+    def _handle_test(self, data):
+        """测试连接：发一个最小请求，确认地址、密钥、模型名三者能对上。
+
+        不发真实出图请求，只列出模型（ark / openai_compat）或做一次鉴权探测，
+        避免客户点一下「测试」就烧掉一次出图额度。
+        """
+        item = data.get("provider") or {}
+        ptype = item.get("type") or "ark"
+        base = (item.get("base_url") or "").rstrip("/")
+        key = item.get("api_key") or ""
+        model = item.get("model") or ""
+        if not key:
+            # 前端不回传已保存的密钥；这里按「地址 + 模型」找回同一条配置的密钥。
+            cfg = prov_mod.load_config()
+            for name, saved in (cfg.get("providers") or {}).items():
+                if saved.get("base_url", "").rstrip("/") == base and saved.get("model") == model:
+                    key = saved.get("api_key") or ""
+                    break
+        if not base or not key or not model:
+            return self._send(400, {"ok": False, "error": "地址、密钥、模型名都要填"})
+        try:
+            if ptype == "ark":
+                url = base + "/models"
+                req = urllib.request.Request(url, headers={"Authorization": "Bearer " + key})
+                with urllib.request.urlopen(req, timeout=20) as r:
+                    payload = json.loads(r.read().decode("utf-8"))
+                ids = [m.get("id") or m.get("name") for m in (payload.get("data") or [])]
+                hit = model in ids
+                msg = "连接成功" + ("，模型可用" if hit else
+                                   "，但模型列表里没找到该名字（火山方舟可能不列出，可直接保存后试发样）")
+                return self._send(200, {"ok": True, "message": msg, "models": ids[:40]})
+            if ptype in ("openai_compat", "gemini"):
+                url = base + "/models" if ptype == "openai_compat" else base + "/models"
+                req = urllib.request.Request(url, headers={"Authorization": "Bearer " + key})
+                with urllib.request.urlopen(req, timeout=20) as r:
+                    payload = json.loads(r.read().decode("utf-8"))
+                ids = [m.get("id") or m.get("name") for m in (payload.get("data") or [])]
+                return self._send(200, {"ok": True, "message": "连接成功", "models": ids[:40]})
+            return self._send(200, {"ok": True, "message": "该类型不支持预检，保存后直接发样即可"})
+        except urllib.error.HTTPError as e:
+            body = e.read()[:300].decode("utf-8", "ignore")
+            if e.code in (401, 403):
+                return self._send(200, {"ok": False, "error": "密钥无效或无权限（HTTP %s）" % e.code})
+            return self._send(200, {"ok": False, "error": "HTTP %s：%s" % (e.code, body)})
+        except Exception as e:
+            return self._send(200, {"ok": False, "error": "连不上：%s" % e})
+
     def _render_one(self, provider, slot, subj, data, category, light, size, force_lock=False):
         """生成一张图位。模式不再由用户手选，按「有没有图」自动判断。
 

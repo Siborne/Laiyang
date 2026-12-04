@@ -89,7 +89,7 @@ async function boot() {
   await loadOrders();
   bind();
   renderAll();
-  setView('work');
+  setView('library');
 }
 
 async function loadProviders() {
@@ -331,6 +331,81 @@ function paintPicker() {
 
 function closePicker() { $('#picker').classList.remove('on'); }
 
+/* ---------------- 素材库首屏 ---------------- */
+// 一进来先看素材，再进工作台。六类：商品 / 机位 / 光位 / 背景 / 纹样 / 构图。
+const LIB_TABS = [
+  { id: 'subject', label: '商品' },
+  { id: 'camera', label: '机位' },
+  { id: 'light', label: '光位' },
+  { id: 'bg', label: '背景' },
+  { id: 'motif', label: '纹样' },
+  { id: 'slot', label: '构图' },
+];
+
+let libTab = 'subject';
+let libCat = 'all';
+
+function libItems(tab) {
+  const L = lib();
+  if (tab === 'camera') return L.cameras || [];
+  if (tab === 'light') return L.lights || [];
+  if (tab === 'bg') return L.backgrounds || [];
+  if (tab === 'motif') return L.motifs || [];
+  if (tab === 'slot') return L.slots || [];
+  const cats = S.state?.categories || [];
+  const out = [];
+  cats.forEach(c => {
+    if (libCat !== 'all' && c.key !== libCat) return;
+    (c.subjects || []).forEach(s => out.push({
+      key: s.rel, label: s.label, url: imgUrl(s.rel),
+      meta: c.label, cat: c.key,
+    }));
+  });
+  return out;
+}
+
+function renderLibrary() {
+  $('#libCats').innerHTML = [{ key: 'all', label: '全部' }, ...(S.state?.categories || [])]
+    .map(c => `<button class="lib-cat ${libCat === c.key ? 'on' : ''}" data-c="${esc(c.key)}">${esc(c.label)}</button>`)
+    .join('');
+  $$('#libCats .lib-cat').forEach(b => b.onclick = () => {
+    libCat = b.dataset.c;
+    renderLibrary();
+  });
+  $('#libTabs').innerHTML = LIB_TABS.map(t =>
+    `<button data-t="${t.id}" aria-pressed="${libTab === t.id}">${esc(t.label)}</button>`).join('');
+  $$('#libTabs button').forEach(b => b.onclick = () => {
+    libTab = b.dataset.t;
+    renderLibrary();
+  });
+  const items = libItems(libTab);
+  $('#libCount').textContent = items.length + ' 项';
+  $('#libGrid').innerHTML = items.map(it => `
+    <button class="lib-card" data-k="${esc(it.key)}">
+      <span class="lc-img">${it.url ? `<img src="${it.url}" alt="${esc(it.label)}" loading="lazy">` : ''}</span>
+      <span class="lc-tx"><b>${esc(it.label)}</b><small>${esc(it.meta || it.group || it.layout || '')}</small></span>
+    </button>`).join('') || '<div class="pv-empty">这一类还没有素材</div>';
+  $$('#libGrid .lib-card').forEach(b => b.onclick = () => useLibraryItem(libTab, b.dataset.k));
+}
+
+// 从素材库点一张卡片 → 套用到工作台对应槽位 → 跳转过去。
+function useLibraryItem(tab, key) {
+  if (tab === 'subject') {
+    const cat = (S.state.categories || []).find(c => (c.subjects || []).some(s => s.rel === key));
+    if (cat) { S.cat = cat.key; S.subject = key; renderCats(); renderSubject(); }
+  } else if (tab === 'camera') { S.camera = key; }
+  else if (tab === 'light') { S.light = key; }
+  else if (tab === 'bg') { S.bg = key; }
+  else if (tab === 'motif') { S.motif = key; S.motifPath = ''; }
+  else if (tab === 'slot') { S.slots.add(key); S.activeSlot = key; renderSlots(); }
+  renderLibSlots();
+  paintSummary();
+  renderNodes();
+  auditSoon();
+  setView('work');
+  toast('已套用「' + (LIB_TABS.find(t => t.id === tab)?.label || '') + '」并进入工作台');
+}
+
 /* ---------------- 纹样 ---------------- */
 function renderMotifs() {
   renderLibSlots();
@@ -394,6 +469,9 @@ function nodeBody(n) {
     const map = { camera: L.cameras, light: L.lights, bg: L.backgrounds };
     const keyMap = { camera: S.camera, light: S.light, bg: S.bg };
     const custom = { camera: S.cameraRefs, light: S.lightRefs, bg: S.bgRefs };
+    if (!keyMap[n.kind]) {
+      return `<div class="n-img"><i>已移除</i></div><div class="n-cap">点「＋ 节点」重新加入</div>`;
+    }
     const it = findIn(map[n.kind], keyMap[n.kind]);
     const rel = custom[n.kind][keyMap[n.kind]] || it.rel;
     return `<div class="n-img">${rel ? `<img src="${imgUrl(rel)}" alt="${esc(it.label || '')}">` : '<i>未选择</i>'}</div>
@@ -458,7 +536,20 @@ function removeNode(id) {
   if (!n) return;
   if (n.kind === 'output') return toast('输出节点不能删除', 'warn');
   S.nodes = S.nodes.filter(x => x.id !== id);
+  // 删节点等于删掉这个参考来源：左侧对应的选择也要清空，
+  // 否则会出现「节点没了、选项还在、发样还在用」的错觉。
+  if (n.kind === 'camera') S.camera = '';
+  else if (n.kind === 'light') S.light = '';
+  else if (n.kind === 'bg') S.bg = '';
+  else if (n.kind === 'motif') { S.motif = ''; S.motifPath = ''; }
+  else if (n.kind === 'points') S.sp.clear();
+  else if (n.kind === 'slot') S.slots.clear();
+  renderLibSlots();
+  renderPoints();
+  renderSlots();
+  paintSummary();
   renderNodes();
+  auditSoon();
   toast('已移除「' + (NODE_DEF[n.kind]?.title || n.kind) + '」节点，可用「＋ 节点」加回');
 }
 
@@ -468,9 +559,20 @@ function addNode() {
   const kind = ADDABLE.find(k => !used.has(k));
   if (!kind) return toast('参考节点已齐，删掉一个才能再加', 'warn');
   const id = 'n-' + kind + '-' + Math.random().toString(36).slice(2, 6);
-  S.nodes.push({ id, kind, x: 0.02 + (S.nodes.length % 3) * 0.24, y: 0.02 + Math.floor(S.nodes.length / 3) * 0.34 });
+  const slot = S.nodes.length;
+  S.nodes.push({ id, kind, x: 0.02 + (slot % 3) * 0.26, y: 0.03 + Math.floor(slot / 3) * 0.33 });
+  if (kind === 'camera' && !S.camera) S.camera = 'front';
+  if (kind === 'light' && !S.light) S.light = 'natural';
+  if (kind === 'bg' && !S.bg) S.bg = 'studio-white';
+  renderLibSlots();
+  paintSummary();
   renderNodes();
   toast('已添加「' + NODE_DEF[kind].title + '」节点');
+}
+
+// 发样时只带「节点还在」的参考，删掉的不会偷偷进 prompt。
+function nodeOn(kind) {
+  return S.nodes.some(n => n.kind === kind);
 }
 
 /* ---------------- 汇总 ---------------- */
@@ -718,30 +820,142 @@ function openOrder(id) {
 }
 
 /* ---------------- 设置 ---------------- */
+// 客户在这里自己填服务商、地址、密钥、模型名。密钥只写本机 config.json。
+const PRESETS = [
+  { id: 'ark', type: 'ark', label: '豆包 Seedream', desc: '火山方舟 · 文生图 + 图生图',
+    base: 'https://ark.cn-beijing.volces.com/api/v3',
+    model: 'doubao-seedream-5-0-flash-260915',
+    models: ['doubao-seedream-5-0-flash-260915', 'doubao-seedream-4-5-251128', 'doubao-seedream-4-0-250828'] },
+  { id: 'gateway', type: 'openai_compat', label: 'OpenAI 兼容', desc: 'GPT Image / 多数中转',
+    base: 'https://api.openai.com/v1', model: 'gpt-image-1',
+    models: ['gpt-image-1', 'gpt-image-1-mini', 'dall-e-3', 'flux-kontext-pro', 'qwen-image-edit'] },
+  { id: 'gemini', type: 'gemini', label: 'Gemini', desc: 'Nano Banana · 多参考图',
+    base: 'https://generativelanguage.googleapis.com/v1beta',
+    model: 'gemini-2.5-flash-image',
+    models: ['gemini-2.5-flash-image', 'gemini-3-pro-image-preview'] },
+  { id: 'local_comfy', type: 'comfyui', label: '本机 ComfyUI', desc: '本地工作流',
+    base: 'http://127.0.0.1:8188', model: '', models: [] },
+];
+
+let setCfg = null;
+let setPid = 'ark';
+
+function paintProviders() {
+  $('#provPick').innerHTML = PRESETS.map(p => `
+    <label class="${p.id === setPid ? 'on' : ''}">
+      <input type="radio" name="prov" value="${p.id}" ${p.id === setPid ? 'checked' : ''}>
+      <span><b>${esc(p.label)}</b><small>${esc(p.desc)}</small></span>
+    </label>`).join('');
+  $$('#provPick input').forEach(r => r.onchange = () => {
+    setPid = r.value;
+    applyPreset();
+    paintProviders();
+  });
+}
+
+function applyPreset() {
+  const p = PRESETS.find(x => x.id === setPid);
+  const cur = (setCfg?.providers || {})[setPid] || {};
+  $('#cfgBase').value = cur.base_url || p.base;
+  $('#cfgModel').value = cur.model || p.model;
+  $('#cfgKey').value = '';
+  $('#cfgKey').placeholder = cur.has_key ? '已保存（留空则不修改）' : '粘贴你的密钥';
+  $('#cfgModels').innerHTML = (p.models || []).map(m => `<option value="${esc(m)}">`).join('');
+  setMsg('');
+}
+
+function setMsg(text, kind = '') {
+  const el = $('#cfgMsg');
+  el.textContent = text || '';
+  el.className = 'set-msg ' + kind;
+}
+
 async function openSettings() {
   try {
-    const cfg = await api('/api/config');
-    $('#cfgJson').value = JSON.stringify({ default: cfg.default, providers: cfg.providers }, null, 2);
-    $('#modal').classList.add('on');
+    setCfg = await api('/api/config');
   } catch (e) {
-    toast('读取配置失败：' + e.message, 'err');
+    setCfg = { default: 'mock', providers: {} };
   }
+  setPid = PRESETS.find(p => p.id === setCfg.default)?.id
+    || PRESETS.find(p => setCfg.providers?.[p.id])?.id || 'ark';
+  paintProviders();
+  applyPreset();
+  $('#modal').classList.add('on');
+}
+
+function collectProvider() {
+  const p = PRESETS.find(x => x.id === setPid);
+  const old = (setCfg?.providers || {})[setPid] || {};
+  const item = Object.assign({}, old, {
+    type: p.type,
+    label: p.label,
+    base_url: $('#cfgBase').value.trim(),
+    model: $('#cfgModel').value.trim(),
+  });
+  delete item.has_key;
+  const key = $('#cfgKey').value.trim();
+  if (key) item.api_key = key;
+  if (p.type === 'ark') {
+    item.response_format = 'url';
+    item.watermark = false;
+  }
+  if (p.type === 'openai_compat') {
+    item.response_format = 'b64_json';
+    item.image_edit_model = item.model;
+  }
+  return item;
 }
 
 async function saveSettings() {
-  let cfg;
-  try {
-    cfg = JSON.parse($('#cfgJson').value);
-  } catch (e) {
-    return toast('JSON 格式错误：' + e.message, 'err');
+  const item = collectProvider();
+  if (!item.base_url || !item.model) return setMsg('地址和模型名都要填', 'err');
+  if (!item.api_key && !(setCfg?.providers?.[setPid] || {}).has_key) {
+    return setMsg('还要填 API Key', 'err');
   }
   try {
-    await api('/api/config', cfg, 'POST');
-    toast('配置已保存到本机 config.json');
-    $('#modal').classList.remove('on');
+    await api('/api/config', { default: setPid, providers: { [setPid]: item } }, 'POST');
+    setMsg('已保存到本机 config.json', 'ok');
+    toast('配置已保存');
+    await loadProviders();
+    setTimeout(() => $('#modal').classList.remove('on'), 600);
+  } catch (e) {
+    setMsg('保存失败：' + e.message, 'err');
+  }
+}
+
+async function testConnection() {
+  const item = collectProvider();
+  if (!item.base_url || !item.model) return setMsg('地址和模型名都要填', 'err');
+  if (!item.api_key && !(setCfg?.providers?.[setPid] || {}).has_key) {
+    return setMsg('还要填 API Key', 'err');
+  }
+  setMsg('测试中…');
+  try {
+    const r = await api('/api/test', { provider: item }, 'POST');
+    if (r.ok) {
+      setMsg(r.message || '连接成功', 'ok');
+      if (r.models?.length) {
+        $('#cfgModels').innerHTML = r.models.map(m => `<option value="${esc(m)}">`).join('');
+      }
+    } else {
+      setMsg(r.error || '连接失败', 'err');
+    }
+  } catch (e) {
+    setMsg('测试失败：' + e.message, 'err');
+  }
+}
+
+async function clearKey() {
+  if (!confirm('清除这台机器上保存的密钥？')) return;
+  try {
+    await api('/api/config', { providers: { [setPid]: { api_key: '' } } }, 'POST');
+    if (setCfg?.providers?.[setPid]) setCfg.providers[setPid].has_key = false;
+    $('#cfgKey').value = '';
+    $('#cfgKey').placeholder = '粘贴你的密钥';
+    setMsg('密钥已清除', 'ok');
     await loadProviders();
   } catch (e) {
-    toast('保存失败：' + e.message, 'err');
+    setMsg('清除失败：' + e.message, 'err');
   }
 }
 
@@ -750,6 +964,7 @@ function setView(v) {
   $$('.nav a').forEach(a => a.classList.toggle('on', a.dataset.view === v));
   $$('.view').forEach(el => el.classList.toggle('on', el.id === 'view-' + v));
   if (v === 'work') requestAnimationFrame(drawWires);
+  if (v === 'library') renderLibrary();
 }
 
 /* ---------------- 编排连线 ---------------- */
@@ -788,6 +1003,14 @@ function bind() {
   on('#btnSet', openSettings);
   on('#btnSet2', openSettings);
   on('#btnSaveCfg', saveSettings);
+  on('#cfgTest', testConnection);
+  on('#cfgClear', clearKey);
+  on('#cfgEye', () => {
+    const i = $('#cfgKey');
+    const show = i.type === 'password';
+    i.type = show ? 'text' : 'password';
+    $('#cfgEye').textContent = show ? '隐藏' : '显示';
+  });
   on('#btnCloseModal', () => $('#modal').classList.remove('on'));
   $('#modal').onclick = e => { if (e.target.id === 'modal') $('#modal').classList.remove('on'); };
   $('#provider').onchange = e => { S.provider = e.target.value; };
@@ -808,7 +1031,16 @@ function bind() {
     S.nodes.forEach(n => all ? S.folded.delete(n.id) : S.folded.add(n.id));
     renderNodes();
   });
-  on('#btnTidy', () => { S.nodes = defaultNodes(); S.folded.clear(); renderNodes(); });
+  on('#btnTidy', () => {
+    // 整理只重排位置，不复活已删除的节点。
+    S.nodes.forEach((n, i) => {
+      n.x = 0.02 + (i % 3) * 0.26;
+      n.y = 0.03 + Math.floor(i / 3) * 0.33;
+    });
+    renderNodes();
+    toast('已重排 ' + S.nodes.length + ' 个节点');
+  });
+  on('#btnGoWork', () => setView('work'));
   on('#pickClose', closePicker);
   $('#picker').onclick = e => { if (e.target.id === 'picker') closePicker(); };
   on('#pickUpload', () => {

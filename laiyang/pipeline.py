@@ -180,12 +180,48 @@ ASSETS = os.path.join(ROOT, "assets")
 SUBJECT_DIR = os.path.join(ASSETS, "subjects")
 BG_DIR = os.path.normpath(os.path.join(ROOT, "..", ".image_gen", "laiyang-teacup"))
 
+# 品类预设商品：每个品类 6 个，全部来自 assets/subjects/ 的透明 PNG。
 SUBJECT_LABELS = {
+    # 陶瓷
     "subj-ceramic": ("ceramic", "白瓷山水纹杯"),
+    "subj-ceramic-cup": ("ceramic", "青花山水杯"),
+    "subj-ceramic-vase": ("ceramic", "青花缠枝莲梅瓶"),
+    "subj-ceramic-plate": ("ceramic", "广彩花鸟盘"),
+    "subj-ceramic-teapot": ("ceramic", "青花提梁壶"),
+    "subj-ceramic-bowl": ("ceramic", "描金斗笠碗"),
+    "subj-ceramic-cup-saucer": ("ceramic", "描金盖碗"),
+    # 服饰
     "subj-apparel": ("apparel", "亚麻连衣裙"),
+    "subj-apparel-dress": ("apparel", "米白亚麻长裙"),
+    "subj-apparel-shirt": ("apparel", "棉麻立领衬衫"),
+    "subj-apparel-jacket": ("apparel", "植物染短外套"),
+    "subj-apparel-skirt": ("apparel", "羊毛 A 字长裙"),
+    "subj-apparel-scarf": ("apparel", "真丝长巾"),
+    "subj-apparel-bag": ("apparel", "帆布托特包"),
+    # 茶叶
     "subj-tea": ("tea", "单丛茶铁罐"),
+    "subj-tea-canister": ("tea", "锡制茶叶罐"),
+    "subj-tea-cake": ("tea", "普洱圆茶饼"),
+    "subj-tea-gaiwan": ("tea", "白瓷盖碗"),
+    "subj-tea-caddy": ("tea", "竹制茶叶盒"),
+    "subj-tea-cup-set": ("tea", "白瓷品茗杯"),
+    "subj-tea-scoop": ("tea", "竹制茶则"),
+    # 文创
     "subj-craft": ("craft", "广彩纹样杯垫"),
+    "subj-craft-coaster": ("craft", "广彩花鸟杯垫"),
+    "subj-craft-bookmark": ("craft", "黄铜窗格书签"),
+    "subj-craft-fan": ("craft", "素面折扇"),
+    "subj-craft-frame": ("craft", "原木相框"),
+    "subj-craft-pouch": ("craft", "棉麻束口袋"),
+    "subj-craft-lamp": ("craft", "陶瓷台灯"),
+    # 农产品
     "subj-produce": ("produce", "增城荔枝"),
+    "subj-produce-lychee": ("produce", "增城荔枝（带枝）"),
+    "subj-produce-longan": ("produce", "储良龙眼"),
+    "subj-produce-orange": ("produce", "四会砂糖橘"),
+    "subj-produce-tea-leaf": ("produce", "凤凰单丛干茶"),
+    "subj-produce-mushroom": ("produce", "干香菇"),
+    "subj-produce-honey": ("produce", "荔枝蜜"),
 }
 
 
