@@ -19,6 +19,7 @@
     <a href="#" data-view="library">素材库</a>
     <a href="#" data-view="work">工作台</a>
     <a href="#" data-view="gallery">图集</a>
+    <a href="#" data-view="batch">批量</a>
     <a href="#" data-view="motifs">母题库</a>
     <a href="#" data-view="orders">来样单</a>
     <a href="#" data-view="history">三百年</a>
@@ -302,6 +303,51 @@
       <b>使用边界</b>
       <p>母题只作为背景层纹理与叙事语气出现，不覆盖、不改写商品本体纹样。涉及「文物同款」「1:1 复刻」的表述会被诚信校验拦截。</p>
     </div>
+  </div>
+</section>
+
+<!-- ============ 批量出样 ============ -->
+<section class="view" id="view-batch">
+  <div class="page">
+    <header class="page-head">
+      <div><p class="kicker">BATCH ORDER</p><h1>批量出样</h1>
+        <p class="sub">用工作台当前这套模板（品类 / 主体 / 构图 / 机位 / 光位 / 背景 / 纹样 / 卖点），一次跑多个 SKU。每个 SKU 独立成一单，可单独重出与导出。</p></div>
+      <button class="tbtn" id="btnBatchGoWork">回工作台调模板</button>
+    </header>
+
+    <div class="batch-wrap">
+      <section class="batch-main">
+        <div class="batch-head">
+          <b>SKU 列表</b>
+          <span id="batchCount">0 / 10</span>
+          <button class="mini" id="btnBatchFill">填示例</button>
+          <button class="mini" id="btnBatchClear">清空</button>
+        </div>
+        <div class="batch-rows" id="batchRows"></div>
+      </section>
+
+      <aside class="batch-side">
+        <div class="batch-card">
+          <div class="batch-card-h"><b>当前模板</b><span id="batchRoute">—</span></div>
+          <div class="batch-kv"><span>品类</span><b id="batchCat">—</b></div>
+          <div class="batch-kv"><span>主体</span><b id="batchSubject">—</b></div>
+          <div class="batch-kv"><span>构图</span><b id="batchSlots">—</b></div>
+          <div class="batch-kv"><span>机位 / 光位</span><b id="batchCamLight">—</b></div>
+          <div class="batch-kv"><span>背景 / 纹样</span><b id="batchBgMotif">—</b></div>
+          <div class="batch-kv"><span>卖点</span><b id="batchPoints">—</b></div>
+        </div>
+
+        <div class="batch-card">
+          <div class="batch-card-h"><b>进度</b><span id="batchState">待开始</span></div>
+          <div class="job-bar"><i id="batchBar"></i></div>
+          <div class="job-sub"><span id="batchStep">填好 SKU 后点开始</span><b id="batchDone">0 / 0</b></div>
+          <button class="primary" id="btnBatchRun"><span class="spin"></span><span>开始批量出样</span></button>
+          <div class="status" id="batchStatus">就绪</div>
+        </div>
+      </aside>
+    </div>
+
+    <div class="batch-result" id="batchResult"></div>
   </div>
 </section>
 

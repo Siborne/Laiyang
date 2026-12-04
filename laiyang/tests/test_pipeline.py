@@ -296,6 +296,39 @@ class ApiTests(unittest.TestCase):
             self.assertGreaterEqual(len(cat["subjects"]), 6, cat["key"])
             self.assertTrue(all(s["alpha"] for s in cat["subjects"]), cat["key"])
 
+    def test_batch_runs_multiple_skus(self):
+        """批量模式：一套模板跑多个 SKU，每个 SKU 独立成一单。"""
+        cat = self.get("/api/state")["categories"][0]
+        subj = next(s for s in cat["subjects"] if s["alpha"])
+        job = self.post("/api/batch", {
+            "skus": ["BATCH-A", "BATCH-B", "BATCH-C"],
+            "category": cat["key"], "subject_path": subj["rel"],
+            "slots": ["hero", "detail"], "selling_points": cat["points"][:2],
+            "provider": "mock", "bg": "studio-white"})
+        self.assertEqual(job["state"], "running")
+        self.assertEqual(job["total"], 6)
+        for _ in range(180):
+            st = self.get("/api/jobs/" + job["id"])
+            if st["state"] in ("done", "error"):
+                break
+            time.sleep(0.5)
+        self.assertEqual(st["state"], "done")
+        self.assertEqual(st["done"], 6)
+        orders = st["result"]["orders"]
+        self.assertEqual([o["sku"] for o in orders], ["BATCH-A", "BATCH-B", "BATCH-C"])
+        for o in orders:
+            self.assertEqual(len(o["items"]), 2)
+            self.assertTrue(o["id"])
+            self.assertEqual(len({it["name"] for it in o["items"]}), 2)
+        self.assertFalse(st["result"]["failed"])
+
+    def test_batch_rejects_empty_skus(self):
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            self.post("/api/batch", {"skus": [], "slots": ["hero"]})
+        self.assertEqual(cm.exception.code, 400)
+        body = json.loads(cm.exception.read().decode("utf-8"))
+        self.assertIn("SKU", body["error"])
+
     def test_config_hides_api_key(self):
         """配置接口不能回传密钥明文，只能告诉前端「填没填」。"""
         cfg = self.get("/api/config")

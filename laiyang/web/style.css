@@ -540,6 +540,47 @@ svg.wire circle{fill:var(--zhu)}
 
 /* ---------- 来样单 ---------- */
 .order-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+
+/* ---------- 批量出样 ---------- */
+.batch-wrap{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:16px;align-items:start}
+.batch-main{background:var(--card);border:1px solid var(--line);border-radius:var(--r-md);
+  box-shadow:var(--sh);overflow:hidden}
+.batch-head{display:flex;align-items:center;gap:9px;padding:12px 14px;border-bottom:1px solid var(--line-2)}
+.batch-head b{font-size:12.5px;letter-spacing:.6px}
+.batch-head span{font-size:10.5px;color:var(--ink-4);margin-right:auto}
+.batch-rows{padding:6px 14px 14px}
+.batch-row{display:grid;grid-template-columns:26px minmax(0,1fr) auto;gap:8px;align-items:center;
+  padding:7px 0;border-bottom:1px dashed var(--line-2)}
+.batch-row:last-child{border-bottom:none}
+.batch-row .no{font-size:10px;color:var(--ink-4);font-variant-numeric:tabular-nums;text-align:right}
+.batch-row input{width:100%;border:1px solid var(--line);border-radius:6px;background:#fff;
+  font-size:12px;padding:7px 9px;letter-spacing:.4px}
+.batch-row input:focus{outline:none;border-color:var(--zhu);box-shadow:0 0 0 3px rgba(179,58,43,.09)}
+.batch-row .rm{border:none;background:none;color:var(--ink-4);font-size:14px;padding:2px 6px}
+.batch-row .rm:hover{color:var(--zhu)}
+.batch-side{display:flex;flex-direction:column;gap:12px}
+.batch-card{background:var(--card);border:1px solid var(--line);border-radius:var(--r-md);
+  box-shadow:var(--sh);padding:12px 14px}
+.batch-card-h{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+.batch-card-h b{font-size:12px;letter-spacing:.6px}
+.batch-card-h span{font-size:10px;color:var(--ink-4)}
+.batch-kv{display:flex;justify-content:space-between;gap:10px;font-size:11px;padding:4px 0;
+  border-bottom:1px dashed var(--line-2)}
+.batch-kv:last-child{border-bottom:none}
+.batch-kv span{color:var(--ink-4);flex:0 0 auto}
+.batch-kv b{color:var(--ink);text-align:right;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.batch-card .job-bar{margin:8px 0 6px}
+.batch-card .job-sub{margin-bottom:10px}
+.batch-card .primary{width:100%}
+.batch-result{display:flex;flex-direction:column;gap:14px;margin-top:18px}
+.batch-group{background:var(--card);border:1px solid var(--line);border-radius:var(--r-md);box-shadow:var(--sh);padding:12px 14px}
+.batch-group-h{display:flex;align-items:center;gap:10px;margin-bottom:9px}
+.batch-group-h b{font-size:12.5px}
+.batch-group-h span{font-size:10px;color:var(--ink-4);margin-right:auto}
+.batch-group .hist-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px}
+.batch-fail{font-size:11px;color:var(--bad)}
+.batch-fail-row{display:flex;gap:8px;padding:4px 0;font-size:11px}
+.batch-fail-row b{flex:0 0 130px;color:var(--ink-2)}
 .order-item{background:var(--card);border:1px solid var(--line);border-radius:var(--r-md);
   padding:14px;text-align:left;box-shadow:var(--sh);transition:.15s}
 .order-item:hover{border-color:var(--zhu);transform:translateY(-1px)}
@@ -623,6 +664,7 @@ svg.wire circle{fill:var(--zhu)}
   .page-head{flex-direction:column;align-items:flex-start}
   .page-head h1{font-size:25px;letter-spacing:3px}
   .motif-grid,.order-grid,.ab-grid{grid-template-columns:1fr 1fr}
+  .batch-wrap{grid-template-columns:minmax(0,1fr)}
   .shelf-wrap{grid-template-columns:1fr;gap:20px}
   .rail.right{padding-bottom:96px}
   .cta{position:fixed;left:0;right:0;bottom:0;z-index:35;margin:0;border-radius:14px 14px 0 0;

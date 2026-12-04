@@ -387,6 +387,62 @@ def _start_job(handler, data):
     return {"id": job_id, "state": "running"}
 
 
+def _start_batch(handler, data):
+    """批量模式：同一套槽位模板，一次跑多个 SKU。
+
+    每个 SKU 仍然是一次完整的 _run_order，各自存档、各自出目录，
+    这样单张重出、导出 ZIP、图集历史都能沿用现有逻辑。
+    进度按「第几个 SKU / 每个 SKU 第几张」两层汇总成一个总数。
+    """
+    skus = [s for s in (data.get("skus") or []) if str(s).strip()]
+    skus = [str(s).strip()[:40] for s in skus][:50]
+    if not skus:
+        raise ValueError("批量模式至少需要一个 SKU")
+    slots = data.get("slots") or figures.DEFAULT_SLOTS
+    per = len(slots)
+    total = per * len(skus)
+    job_id = _job_new(total)
+
+    def run():
+        orders, failed = [], []
+        base = dict(data)
+        base.pop("skus", None)
+
+        def progress(i):
+            def cb(done, _total, label):
+                # 把「第 i 个 SKU 的第 done 张」换算成全局进度。
+                _job_update(job_id, done=i * per + done, total=total,
+                            label="%s · %s" % (skus[min(i, len(skus) - 1)], label))
+            return cb
+
+        for i, sku in enumerate(skus):
+            payload = dict(base, sku=sku)
+            try:
+                result = handler._run_order(payload, progress=progress(i))
+                if result.get("items"):
+                    orders.append({"sku": sku, "id": result.get("id"),
+                                   "items": result.get("items") or [],
+                                   "errors": result.get("errors") or []})
+                else:
+                    first = (result.get("errors") or [{}])[0]
+                    failed.append({"sku": sku, "error": first.get("error") or "没有产出图"})
+            except Exception as e:
+                failed.append({"sku": sku, "error": str(e)})
+            _job_update(job_id, done=(i + 1) * per, total=total)
+
+        if not orders:
+            first = failed[0] if failed else {"sku": "", "error": "批量任务没有产出任何图"}
+            _job_update(job_id, state="error", label="失败",
+                        error="%s：%s" % (first.get("sku") or "批量", first.get("error")),
+                        result={"orders": [], "failed": failed})
+        else:
+            _job_update(job_id, state="done", done=total, total=total, label="完成",
+                        result={"orders": orders, "failed": failed})
+
+    threading.Thread(target=run, daemon=True).start()
+    return {"id": job_id, "state": "running", "total": total}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "Laiyang/0.1"
 
@@ -574,6 +630,12 @@ class Handler(BaseHTTPRequestHandler):
 
         if u.path == "/api/jobs":
             return self._send(200, _start_job(self, data))
+
+        if u.path == "/api/batch":
+            try:
+                return self._send(200, _start_batch(self, data))
+            except ValueError as e:
+                return self._send(400, {"error": str(e)})
 
         if u.path == "/api/regenerate":
             return self._handle_regenerate(data)

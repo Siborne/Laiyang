@@ -46,6 +46,10 @@ const S = {
   orders: [],
   zoom: 1,
   rails: { left: 330, right: 300 },
+  batch: Array(10).fill(''),
+  batchJob: null,
+  batchResult: null,
+  batchBusy: false,
   busy: false,
   shelf: false,
   nodes: [],
@@ -90,6 +94,7 @@ async function boot() {
   S.slots = new Set(S.state.default_slots || []);
   S.provider = S.state.default_provider || 'mock';
   loadRailWidths();
+  loadBatch();
   applyRailWidths();
   renderCats();
   // 刷新后先恢复上次的品类与选择；没有缓存才用默认品类。
@@ -1319,6 +1324,7 @@ function setView(v) {
   // 工作台隐藏时画布宽度为 0，不能排版；切进来后再按真实宽度渲染。
   if (v === 'work') requestAnimationFrame(() => { renderNodes(); drawWires(); });
   if (v === 'library') renderLibrary();
+  if (v === 'batch') renderBatch();
 }
 
 /* ---------------- 编排连线 ---------------- */
@@ -1423,6 +1429,21 @@ function bind() {
   on('#btnZoomOut', () => setZoom((S.zoom || 1) - ZOOM_STEP));
   on('#btnZoomReset', () => setZoom(1));
   on('#btnGoWork', () => setView('work'));
+  on('#btnBatchGoWork', () => setView('work'));
+  on('#btnBatchRun', runBatch);
+  on('#btnBatchFill', () => {
+    S.batch = Array.from({ length: BATCH_ROWS }, (_, i) =>
+      'LAIYANG-' + String(i + 1).padStart(3, '0'));
+    saveBatch();
+    renderBatch();
+  });
+  on('#btnBatchClear', () => {
+    S.batch = Array(BATCH_ROWS).fill('');
+    S.batchResult = null;
+    S.batchJob = null;
+    saveBatch();
+    renderBatch();
+  });
   on('#pickClose', closePicker);
   on('#pickClear', () => {
     const kind = S.pickKind;
@@ -1821,6 +1842,233 @@ function restoreLastOrder() {
   renderGallery(last);
   renderShelf(last.items || []);
   $('#status').textContent = '已恢复上次成果 · ' + (last.items || []).length + ' 张';
+}
+
+/* ---------------- 批量出样 ---------------- */
+// 一次跑多个 SKU，共用工作台当前这套模板。
+// 每个 SKU 后端独立成一单，所以重出、导出、图集历史都能沿用。
+const BATCH_KEY = ['laiyang', 'batch', 'v1'].join('.');
+const BATCH_ROWS = 10;
+
+function batchSkus() {
+  if (!Array.isArray(S.batch)) S.batch = Array(BATCH_ROWS).fill('');
+  return S.batch;
+}
+
+function saveBatch() {
+  try {
+    localStorage.setItem(BATCH_KEY, JSON.stringify({
+      skus: batchSkus(),
+      result: S.batchResult || null,
+    }));
+  } catch (_) {}
+}
+
+function loadBatch() {
+  try {
+    const v = JSON.parse(localStorage.getItem(BATCH_KEY) || 'null');
+    if (v && Array.isArray(v.skus)) S.batch = v.skus.slice(0, BATCH_ROWS);
+    if (v && v.result) S.batchResult = v.result;
+  } catch (_) {}
+}
+
+function renderBatch() {
+  const rows = batchSkus();
+  const used = rows.filter(x => x && x.trim()).length;
+  const countEl = $('#batchCount');
+  if (countEl) countEl.textContent = used + ' / ' + rows.length;
+
+  const box = $('#batchRows');
+  if (box) {
+    box.innerHTML = rows.map((v, i) => `
+      <div class="batch-row">
+        <span class="no">${String(i + 1).padStart(2, '0')}</span>
+        <input data-i="${i}" value="${esc(v || '')}" maxlength="40"
+               placeholder="${i === 0 ? '例如 LAIYANG-001' : '留空则不生成'}">
+        <button class="rm" data-rm="${i}" title="清空这一行">×</button>
+      </div>`).join('');
+    $$('#batchRows input').forEach(inp => {
+      inp.oninput = e => {
+        rows[Number(e.target.dataset.i)] = e.target.value;
+        $('#batchCount').textContent = rows.filter(x => x && x.trim()).length + ' / ' + rows.length;
+        saveBatch();
+      };
+    });
+    $$('#batchRows .rm').forEach(b => {
+      b.onclick = () => {
+        rows[Number(b.dataset.rm)] = '';
+        saveBatch();
+        renderBatch();
+      };
+    });
+  }
+  renderBatchTemplate();
+  renderBatchResult();
+  renderBatchProgress();
+}
+
+// 模板摘要：让用户清楚这一批用的是哪套槽位，避免「批量跑错模板」。
+function renderBatchTemplate() {
+  const cat = curCat() || {};
+  const L = lib();
+  const set = (id, v) => { const el = $(id); if (el) el.textContent = v || '—'; };
+  set('#batchCat', cat.label);
+  set('#batchSubject', curSubject()?.label);
+  set('#batchSlots', S.slots.size ? S.slots.size + ' 张' : '未选');
+  set('#batchCamLight', (findIn(L.cameras, S.camera).label || '—') + ' / ' +
+    (findIn(L.lights, S.light).label || '—'));
+  set('#batchBgMotif', (findIn(L.backgrounds, S.bg).label || '无背景') + ' / ' + (S.motif || '不叠'));
+  set('#batchPoints', S.sp.size ? [...S.sp].join('、') : '未选');
+  set('#batchRoute', S.subject ? '有图 · 图生图' : '无图 · 文生图');
+  const run = $('#btnBatchRun');
+  if (run) run.disabled = !!S.batchBusy;
+}
+
+function renderBatchProgress() {
+  const job = S.batchJob || {};
+  const pct = job.total ? Math.round((job.done / job.total) * 100) : 0;
+  const bar = $('#batchBar');
+  if (bar) bar.style.width = pct + '%';
+  const st = $('#batchState');
+  if (st) {
+    st.textContent = S.batchBusy ? '进行中'
+      : job.state === 'done' ? '完成'
+        : job.state === 'error' ? '失败' : '待开始';
+  }
+  const step = $('#batchStep');
+  if (step) step.textContent = job.label || '填好 SKU 后点开始';
+  const done = $('#batchDone');
+  if (done) done.textContent = (job.done || 0) + ' / ' + (job.total || 0);
+}
+
+function renderBatchResult() {
+  const box = $('#batchResult');
+  if (!box) return;
+  const r = S.batchResult;
+  if (!r) { box.innerHTML = ''; return; }
+  const orders = r.orders || [];
+  const failed = r.failed || [];
+  box.innerHTML = orders.map(o => `
+    <section class="batch-group">
+      <div class="batch-group-h">
+        <b>${esc(o.sku || '未命名')}</b>
+        <span>${(o.items || []).length} 张${(o.errors || []).length ? ' · ' + o.errors.length + ' 张失败' : ''}</span>
+        <button class="mini" data-open-order="${esc(o.id)}">载入这一单</button>
+        <button class="mini" data-export-order="${esc(o.id)}">导出 ZIP</button>
+      </div>
+      <div class="hist-grid">
+        ${(o.items || []).map(it => `<a class="hist-cell" href="${it.url}" target="_blank" rel="noopener">
+          <img src="${it.url}" alt="${esc(it.label)}" loading="lazy">
+          <span>${esc(it.label)}</span></a>`).join('')}
+      </div>
+    </section>`).join('') + (failed.length ? `
+    <section class="batch-group">
+      <div class="batch-group-h"><b>失败项</b><span>${failed.length} 个 SKU</span></div>
+      ${failed.map(f => `<div class="batch-fail-row"><b>${esc(f.sku || '—')}</b>
+        <span class="batch-fail">${esc(f.error || '未知错误')}</span></div>`).join('')}
+    </section>` : '');
+
+  $$('#batchResult [data-open-order]').forEach(b => {
+    b.onclick = () => openOrder(b.dataset.openOrder);
+  });
+  $$('#batchResult [data-export-order]').forEach(b => {
+    b.onclick = () => exportOrder(b.dataset.exportOrder);
+  });
+}
+
+async function exportOrder(id) {
+  try {
+    const r = await api('/api/export', { id }, 'POST');
+    if (r.url) window.open(r.url, '_blank');
+    toast('已导出 ' + (r.name || '压缩包'));
+  } catch (e) {
+    toast('导出失败：' + e.message, 'err');
+  }
+}
+
+async function runBatch() {
+  if (S.batchBusy) return;
+  const skus = batchSkus().map(s => (s || '').trim()).filter(Boolean);
+  if (!skus.length) return toast('至少填一个 SKU', 'err');
+  if (!S.subject) return toast('请先在工作台选好商品主体', 'err');
+  if (!S.slots.size) return toast('请至少选一个构图', 'err');
+
+  S.batchBusy = true;
+  S.batchResult = null;
+  S.batchJob = { state: 'running', done: 0, total: skus.length * S.slots.size, label: '准备中' };
+  $('#btnBatchRun').disabled = true;
+  $('#batchStatus').className = 'status';
+  $('#batchStatus').textContent = '已提交 ' + skus.length + ' 个 SKU';
+  renderBatchProgress();
+  saveBatch();
+
+  try {
+    const { id } = await api('/api/batch', {
+      skus,
+      category: S.cat,
+      subject_path: S.subject,
+      slots: [...S.slots],
+      selling_points: [...S.sp],
+      light: S.light,
+      camera: S.camera,
+      ratio: S.ratio,
+      narrative: S.narrative,
+      motif_name: S.motif,
+      motif_path: S.motifPath || '',
+      user_prompt: S.userPrompt,
+      provider: S.provider,
+      bg: S.bg,
+      slot_refs: S.slotRefs,
+      camera_refs: S.cameraRefs,
+      light_refs: S.lightRefs,
+      bg_refs: S.bgRefs,
+      motif_refs: S.motifRefs,
+    }, 'POST');
+    S.batchJobId = id;
+    await pollBatch(id);
+  } catch (e) {
+    $('#batchStatus').className = 'status err';
+    $('#batchStatus').textContent = '提交失败：' + e.message;
+    S.batchBusy = false;
+    $('#btnBatchRun').disabled = false;
+    renderBatchProgress();
+  }
+}
+
+async function pollBatch(id) {
+  while (S.batchJobId === id) {
+    let job;
+    try {
+      job = await api('/api/jobs/' + id);
+    } catch (e) {
+      $('#batchStatus').className = 'status err';
+      $('#batchStatus').textContent = '进度查询失败：' + e.message;
+      break;
+    }
+    S.batchJob = job;
+    renderBatchProgress();
+    $('#batchStatus').textContent = job.state === 'running'
+      ? (job.label || '生成中') + ' · ' + job.done + '/' + job.total
+      : job.state === 'done'
+        ? '完成 · ' + ((job.result?.orders || []).reduce((n, o) => n + (o.items || []).length, 0)) + ' 张'
+        : '失败：' + (job.error || '');
+
+    if (job.state === 'done' || job.state === 'error') {
+      S.batchResult = job.result || { orders: [], failed: [] };
+      S.batchBusy = false;
+      S.batchJobId = '';
+      $('#btnBatchRun').disabled = false;
+      if (job.state === 'error') $('#batchStatus').className = 'status err';
+      renderBatchResult();
+      renderBatchProgress();
+      saveBatch();
+      loadOrders();
+      return;
+    }
+    await new Promise(r => setTimeout(r, 1500));
+  }
+  S.batchBusy = false;
+  $('#btnBatchRun').disabled = false;
 }
 
 boot();
