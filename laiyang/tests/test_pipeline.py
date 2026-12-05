@@ -366,6 +366,27 @@ class ApiTests(unittest.TestCase):
             self.assertNotIn("api_key", item, name)
             self.assertIn("has_key", item, name)
 
+    def test_user_reference_images_go_into_the_model(self):
+        """用户自己上传的参考图必须真的进入参考图列表，并写进来样单存档。
+
+        这条是「商品主体进模型」这一业务事实的回归保护：
+        早期文案写成「主体像素不进入生成模型」，那是错的，别让它再回来。
+        """
+        st = self.get("/api/state")
+        cat = st["categories"][0]
+        subj = next(s for s in cat["subjects"] if s["alpha"])
+        extra = "laiyang/assets/presets/bg-tea-room.png"
+        r = self.post("/api/order", {
+            "provider": "mock", "category": cat["key"], "subject_path": subj["rel"],
+            "slots": ["hero"], "selling_points": cat["points"][:1],
+            "extra_refs": [extra], "sku": "REF-TEST"})
+        self.assertTrue(r["ok"])
+        item = r["items"][0]
+        roles = [x["role"] for x in item["verify"]["refs"]]
+        self.assertIn("subject", roles)
+        self.assertIn("extra", roles)
+        self.assertEqual(r["record"]["extra_refs"], [extra])
+
 
 if __name__ == "__main__":
     unittest.main()

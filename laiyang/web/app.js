@@ -46,6 +46,8 @@ const S = {
   orders: [],
   zoom: 1,
   rails: { left: 330, right: 300 },
+  // 用户自己上传的参考图：不进左侧面板，只在画布上作为节点存在。
+  extraRefs: [],
   batch: Array(10).fill(''),
   batchOver: {},
   batchJob: null,
@@ -252,6 +254,9 @@ function libSlots() {
       custom: S.motifPath, note: '只叠背景层' },
     { kind: 'slot', label: '构图', key: '', item: {},
       custom: '', note: '可多选', count: S.slots.size },
+    // 参考图不在左侧选，但要在槽位里露出已上传张数，否则用户不知道它有没有生效。
+    { kind: 'ref', label: '参考图', key: '', item: {},
+      custom: '', note: '自己上传，可拖动', count: (S.extraRefs || []).length },
   ];
 }
 
@@ -265,7 +270,7 @@ function renderLibSlots() {
   $('#libSlots').innerHTML = libSlots().map(s => {
     const rel = s.custom || (s.kind === 'camera' ? camRel(s.item)
       : s.kind === 'light' ? lightRel(s.item) : s.item.rel);
-    const name = s.kind === 'slot'
+    const name = (s.kind === 'slot' || s.kind === 'ref')
       ? (s.count ? '已选 ' + s.count + ' 个' : '未选择')
       : s.key ? (s.item.label || s.key) : '未选择';
     return `<button class="lib-slot" data-kind="${s.kind}" aria-pressed="${!!s.key}">
@@ -274,7 +279,11 @@ function renderLibSlots() {
       <span class="ls-arrow">›</span>
     </button>`;
   }).join('');
-  $$('#libSlots .lib-slot').forEach(b => b.onclick = () => openPicker(b.dataset.kind));
+  $$('#libSlots .lib-slot').forEach(b => b.onclick = () => {
+    // 参考图不在素材库里挑，直接开文件选择框。
+    if (b.dataset.kind === 'ref') return pickRefImage();
+    openPicker(b.dataset.kind);
+  });
 }
 
 const PICK_META = {
@@ -501,6 +510,7 @@ const NODE_DEF = {
   light: { title: '光位', accent: false },
   bg: { title: '背景', accent: false },
   motif: { title: '纹样', accent: false },
+  ref: { title: '参考图', accent: false },
   output: { title: '成套输出', accent: true },
 };
 
@@ -610,6 +620,9 @@ function syncNodes() {
   if (S.light) put('n-light', 'light');
   if (S.bg) put('n-bg', 'bg');
   if (S.motif) put('n-motif', 'motif');
+  // 用户上传的参考图：每张一个节点，位置记在 extraRefs 里，拖到哪下次还在哪。
+  (S.extraRefs || []).forEach(r => put('n-ref-' + r.id, 'ref',
+    { refId: r.id, x: Number.isFinite(r.x) ? r.x : null, y: Number.isFinite(r.y) ? r.y : null }));
   put('n-out', 'output');
 
   // 新节点落到第一个空网格位；已有节点保留用户拖过的位置。
@@ -663,6 +676,12 @@ function nodeBody(n) {
     const rel = S.motifPath || it.rel;
     return `<div class="n-img">${rel ? `<img src="${imgUrl(rel)}" alt="${esc(S.motif)}">` : '<i>未选择</i>'}</div>
       <div class="n-cap">${esc(S.motif)}</div>`;
+  }
+  if (n.kind === 'ref') {
+    const r = (S.extraRefs || []).find(x => x.id === n.refId);
+    if (!r) return '<div class="n-img"><i>已移除</i></div><div class="n-cap">参考图已删除</div>';
+    return `<div class="n-img"><img src="${imgUrl(r.rel)}" alt="${esc(r.label || '参考图')}"></div>
+      <div class="n-cap">${esc(r.label || '参考图')}</div>`;
   }
   return `<div class="n-big serif">${S.slots.size}</div>
     <div class="n-cap">张 · 1 套图</div>`;
@@ -739,6 +758,15 @@ function removeNode(id) {
   else if (n.kind === 'light') S.light = '';
   else if (n.kind === 'bg') S.bg = '';
   else if (n.kind === 'motif') { S.motif = ''; S.motifPath = ''; }
+  else if (n.kind === 'ref') {
+    // 参考图只属于画布，删节点就是把它从本次送图里去掉。
+    S.extraRefs = (S.extraRefs || []).filter(x => x.id !== n.refId);
+    renderNodes();
+    renderLibSlots();
+    paintSummary();
+    auditSoon();
+    return toast('已移除参考图');
+  }
   else if (n.kind === 'slot') {
     S.slots.delete(n.slot);
     if (S.activeSlot === n.slot) S.activeSlot = null;
@@ -752,6 +780,7 @@ function removeNode(id) {
 }
 
 const ADD_MENU = [
+  { kind: 'ref', label: '参考图（上传）' },
   { kind: 'camera', label: '机位' },
   { kind: 'light', label: '光位' },
   { kind: 'bg', label: '背景' },
@@ -766,6 +795,8 @@ function toggleAddMenu() {
   m.innerHTML = ADD_MENU.map(x => `<button data-k="${x.kind}">${x.label}</button>`).join('');
   $$('#addMenu button').forEach(b => b.onclick = () => {
     m.classList.remove('on');
+    // 参考图不是从素材库里选，直接开文件选择框上传。
+    if (b.dataset.k === 'ref') return pickRefImage();
     openPicker(b.dataset.k);
   });
   m.classList.toggle('on', open);
@@ -845,6 +876,7 @@ function saveCache() {
       view: S.view || 'library',
       userPrompt: S.userPrompt, slotRefs: S.slotRefs, cameraRefs: S.cameraRefs,
       lightRefs: S.lightRefs, bgRefs: S.bgRefs, motifRefs: S.motifRefs,
+      extraRefs: S.extraRefs || [],
     }));
   } catch (_) {}
 }
@@ -871,6 +903,10 @@ function loadCache() {
       .forEach(k => { if (typeof c[k] === 'string') S[k] = c[k]; });
     ['slotRefs', 'cameraRefs', 'lightRefs', 'bgRefs', 'motifRefs']
       .forEach(k => { if (c[k] && typeof c[k] === 'object') S[k] = c[k]; });
+    if (Array.isArray(c.extraRefs)) {
+      // 只恢复文件还在的参考图，避免刷新后出现一堆空白节点。
+      S.extraRefs = c.extraRefs.filter(r => r && r.rel && r.id);
+    }
     return true;
   } catch (_) { return false; }
 }
@@ -1003,6 +1039,7 @@ async function placeOrder() {
       light_refs: S.lightRefs,
       bg_refs: S.bgRefs,
       motif_refs: S.motifRefs,
+      extra_refs: (S.extraRefs || []).map(r => r.rel),
     }, 'POST');
     S.jobId = id;
     await pollJob(id);
@@ -1413,6 +1450,7 @@ function bind() {
   });
   on('#btnUploadAct', () => $('#fileInput').click());
   $('#fileInput').onchange = upload;
+  $('#refInput').onchange = uploadRefs;
   on('#spClear', () => { S.sp.clear(); renderPoints(); paintSummary(); auditSoon(); });
   on('#btnFocus', () => {
     document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.();
@@ -1541,6 +1579,49 @@ async function upload(e) {
     $('#cutHint').textContent = '抠像失败：' + err.message;
     toast('抠像失败：' + err.message, 'err');
   }
+}
+
+/* ---------------- 参考图：用户自己上传的图片节点 ---------------- */
+// 这些图不进左侧面板，只在画布上作为一个节点存在，可自由拖动、可删除。
+// 送图时按顺序排在「补充参考」位置，和主体 / 构图 / 机位 / 光位一起进模型。
+function pickRefImage() {
+  const inp = $('#refInput');
+  if (!inp) return;
+  inp.value = '';
+  inp.click();
+}
+
+async function uploadRefs(e) {
+  const files = [...(e.target.files || [])].slice(0, 5);
+  if (!files.length) return;
+  toast('正在上传 ' + files.length + ' 张参考图…');
+  for (const f of files) {
+    try {
+      const b64 = await new Promise(res => {
+        const r = new FileReader();
+        r.onload = () => res(r.result);
+        r.readAsDataURL(f);
+      });
+      const r = await api('/api/upload', { image: b64, kind: 'ref' }, 'POST');
+      if (!r || !r.rel) throw new Error('上传失败');
+      const ref = {
+        id: 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+        rel: r.rel,
+        label: (f.name || '参考图').slice(0, 24),
+        // 位置存在参考图自己身上：节点被 syncNodes 重建后仍能回到用户拖到的地方。
+        x: null, y: null,
+      };
+      S.extraRefs = [...(S.extraRefs || []), ref];
+    } catch (err) {
+      toast('「' + (f.name || '图片') + '」上传失败：' + err.message, 'err');
+    }
+  }
+  renderNodes();
+  renderLibSlots();
+  paintSummary();
+  auditSoon();
+  saveCache();
+  toast('已加入 ' + (S.extraRefs || []).length + ' 张参考图');
 }
 
 async function uploadMotif(e) {
@@ -1678,6 +1759,15 @@ function applyZoom() {
   const inner = $('#zoomInner');
   const nodes = $('#nodes');
   if (!layer || !inner || !nodes) return;
+  // 窄屏是上下堆叠的静态网格，缩放层会把页面撑出横向滚动，直接关掉。
+  if (innerWidth <= 1100) {
+    layer.style.transform = '';
+    layer.style.width = '';
+    layer.style.height = '';
+    inner.style.width = '';
+    inner.style.height = '';
+    return;
+  }
   const z = S.zoom || 1;
   // 用 style 上写死的画布尺寸，别读 offsetWidth：节点是绝对定位，
   // 缩放后父级量出来的宽度会缩水，越缩越小。
@@ -1825,6 +1915,11 @@ function startNodeDrag(e, el) {
     el.style.left = Math.round(snapped.x) + 'px';
     el.style.top = Math.round(snapped.y) + 'px';
     if (node) { node.x = Math.round(snapped.x); node.y = Math.round(snapped.y); }
+    // 参考图的位置另存一份到它自己的数据上，节点重建后不会跳回原位。
+    if (node && node.kind === 'ref') {
+      const ref = (S.extraRefs || []).find(x => x.id === node.refId);
+      if (ref) { ref.x = node.x; ref.y = node.y; }
+    }
     drawWires();
   };
   const up = () => {

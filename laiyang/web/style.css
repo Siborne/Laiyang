@@ -715,20 +715,6 @@ svg.wire circle{fill:var(--zhu)}
 /* 历史图版：老照片/铜版画的调子，别用现代滤镜感。 */
 .ch-plate img{filter:saturate(.9) contrast(1.03) sepia(.14)}
 .ch-item.now .ch-plate img{filter:none}
-/* 2026 那一格不配图，用一枚印章 + 两行字，把「此刻」留白。 */
-.now-plate .np-frame{width:100%;max-width:330px;aspect-ratio:4/3;margin:0 auto;
-  border:1px solid var(--line);border-radius:2px;background:#FFFDF7;padding:5px;
-  box-shadow:var(--sh);display:flex;align-items:center;justify-content:center;
-  gap:12px;position:relative}
-.now-plate .np-frame:after{content:"";position:absolute;inset:6px;
-  border:1px solid rgba(185,144,85,.22);pointer-events:none}
-.np-col{text-align:center}
-.np-era{display:block;font-family:"Songti SC",serif;font-size:15px;letter-spacing:2px;
-  color:var(--gold);margin-bottom:6px}
-.np-era.now{color:var(--zhu)}
-.np-col p{font-family:"Songti SC",serif;font-size:11px;letter-spacing:1.2px;
-  color:var(--ink-2);line-height:1.9;white-space:nowrap}
-.np-arrow{color:var(--line);font-size:15px}
 .ch-plate{margin:0}
 /* 图版来源说明：小字、低对比，不抢正文但必须能读到。 */
 .ch-credit{margin-top:26px;padding:14px 18px;border-top:1px solid var(--line);
@@ -818,6 +804,9 @@ svg.wire circle{fill:var(--zhu)}
   .stage{grid-template-columns:1fr 1fr;grid-template-areas:"canvas canvas" "left right";align-items:start;height:auto;min-height:0}
   /* 窄屏改为上下堆叠，分隔条没有意义，直接隐藏。 */
   .splitter{display:none}
+  /* 窄屏不用缩放层：让它回到普通文档流，否则绝对定位的像素宽度会撑破页面。 */
+  .zoom-inner{position:static;width:auto!important;height:auto!important}
+  .zoom-layer{position:static;width:auto!important;height:auto!important;transform:none!important}
   .canvas{grid-area:canvas;min-height:460px;height:auto;overflow:visible}
   .rail:first-child{grid-area:left}
   .rail.right{grid-area:right}

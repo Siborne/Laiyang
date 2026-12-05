@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>来样 LAIYANG · 一件商品，一套可上架的图</title>
-<meta name="description" content="来样 LAIYANG：上传一张商品照，勾选卖点，输出一套按电商构图排好序的商品图。商品本体像素不进入生成模型。">
+<meta name="description" content="来样 LAIYANG：上传一张商品照，自由编排机位 / 光位 / 构图 / 参考图等节点，输出一套按电商构图排好序的商品图。">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23B33A2B'/%3E%3Ctext x='16' y='23' font-size='19' text-anchor='middle' fill='%23fff' font-family='serif'%3E样%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="/web/style.css">
 </head>
@@ -67,6 +67,8 @@
         <div class="g-head"><span class="g-no">01</span><span class="g-title">商品主体</span>
           <button class="g-act" id="btnUploadAct">上传照片</button>
           <input type="file" id="fileInput" accept="image/*" hidden>
+          <!-- 参考图：任意图片，上传后成为画布上的一个可拖动节点 -->
+          <input type="file" id="refInput" accept="image/*" multiple hidden>
         </div>
         <div class="subject">
           <div class="ph"><img id="thumb" alt="商品主体"></div>
@@ -92,7 +94,7 @@
       <section class="group">
         <div class="g-head"><span class="g-no">03</span><span class="g-title">素材槽</span></div>
         <div class="lib-slots" id="libSlots"></div>
-        <p class="hint" style="margin:8px 13px 12px">点任意一格，从图库里挑机位、光位、背景、纹样。</p>
+        <p class="hint" style="margin:8px 13px 12px">点任意一格挑机位、光位、背景、纹样；「参考图」可直接上传自己的图片。</p>
       </section>
 
       <section class="group">
@@ -127,7 +129,7 @@
           <button class="on" data-tab="board">编排</button>
           <button data-tab="gallery">图集</button>
         </div>
-        <span class="c-hint">节点跟着左侧选择走 · 取消选择即消失 · 可拖动</span>
+        <span class="c-hint">节点可自由拖动 · 参考图可上传 · 删节点即移除该参考</span>
         <div class="c-tools">
           <button class="tbtn" id="btnExport">整包导出</button>
           <button class="tbtn" id="btnFocus">专注</button>
@@ -456,24 +458,13 @@
       <article class="ch-item now">
         <div class="ch-year"><b>2026</b><span>今</span></div>
         <figure class="ch-plate now-plate">
-          <div class="np-frame">
-            <div class="np-col">
-              <span class="np-era">1685</span>
-              <p>外商递纸样</p>
-              <p>工匠照式制造</p>
-            </div>
-            <span class="np-arrow">→</span>
-            <div class="np-col">
-              <span class="np-era now">2026</span>
-              <p>商户递商品照</p>
-              <p>AI 出成套图</p>
-            </div>
-          </div>
-          <figcaption>同一件事 · 换了工具</figcaption>
+          <img src="/api/img?p=laiyang%2Fassets%2Fhistory%2F2026-studio.jpg"
+               alt="现代影棚里的青花瓷瓶与相机">
+          <figcaption>今日来样 · 影棚示意（本项目实拍素材合成）</figcaption>
         </figure>
         <div class="ch-text">
           <h3>来样 LAIYANG</h3>
-          <p>商户递一张商品照，AI 出整套电商构图。商品本体像素不进入生成模型，保真由架构保证——这是把「工匠照式制造」的手艺，翻译成了今天能用的规矩。</p>
+          <p>商户递一张商品照，AI 出整套电商构图。主体、机位、光位、参考图一起进模型，商品在画面里被重新打光、重新布景——这是把「工匠照式制造」的手艺，翻译成了今天能用的规矩。</p>
           <p class="ch-quote">三百年前递的是纸样，今天递的是照片。</p>
         </div>
       </article>
@@ -495,6 +486,7 @@
         <li>珠江上的商馆 · Auguste Borget 绘、Eugène Cicéri 石版，1842 年</li>
         <li>黄埔锚地 · 煜呱（Youqua）绘，约 1850 年布面油画，皮博迪·埃塞克斯博物馆</li>
         <li>行商肖像 · 钱纳利（George Chinnery）绘，约 1825 年，V&amp;A</li>
+        <li>今日来样 · 本项目自有素材（青花瓷瓶主体 + 程序合成影棚背景），示意，非历史影像</li>
       </ul>
     </footer>
   </div>
