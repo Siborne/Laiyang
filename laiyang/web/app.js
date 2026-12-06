@@ -47,11 +47,20 @@ const S = {
   order: null,
   orders: [],
   zoom: 1,
+  // 画布视口：translate 后再 scale，空白处可无限平移，不再依赖滚动条。
+  pan: { x: 0, y: 0 },
   rails: { left: 330, right: 300 },
   // 用户自己上传的参考图：不进左侧面板，只在画布上作为节点存在。
   extraRefs: [],
   busy: false,
   nodes: [],
+  // 节点坐标单独存一份：刷新后位置不丢，新增节点也不会踩到旧位置。
+  nodePos: {},
+  // 画布连线：{from,to}。连线决定参考图送进模型的顺序，断开即不送。
+  edges: [],
+  selEdge: '',
+  // 用户手动改过连线后，不再自动把新节点接回输出。
+  wireTouched: false,
   folded: new Set(),
   pickKind: '',
   jobId: '',
@@ -512,7 +521,7 @@ const NODE_DEF = {
   output: { title: '成套输出', accent: true },
 };
 
-// 画布是固定尺寸的虚拟工作区，节点用像素坐标，数量变多也不会互相压住。
+// 画布是无限工作区，节点用像素坐标，数量变多也不会互相压住。
 const NODE_W = 214, NODE_GAP_X = 22, ROW_H = 196, PAD_X = 16, PAD_Y = 58;
 
 // 列数跟着画布实际宽度走：宽屏三列，窄屏两列，不产生横向滚动。
@@ -604,6 +613,50 @@ function slotKeys() {
 
 // 节点 = 当前真实生效的参考。面板是唯一数据源：
 // 选了才有节点，取消选择节点消失，删节点等于取消选择。
+// 连线顺序：从输出节点反向遍历，越靠上的入线越先送进模型。
+// 没连到输出的节点仍然显示，但不参与本次出图。
+// 返回的是「角色 + key」，后端据此过滤与排序，不依赖节点 id 的字符串格式。
+function connectedRefSpec() {
+  const out = S.nodes.find(n => n.kind === 'output');
+  if (!out) return [];
+  // 同一目标的多条入线按节点的屏幕纵向位置排：越靠上的越先送。
+  const byTo = new Map();
+  (S.edges || []).forEach(e => {
+    if (!byTo.has(e.to)) byTo.set(e.to, []);
+    byTo.get(e.to).push(e.from);
+  });
+  byTo.forEach((list, to) => {
+    list.sort((a, b) => {
+      const na = S.nodes.find(n => n.id === a);
+      const nb = S.nodes.find(n => n.id === b);
+      return (na?.y ?? 0) - (nb?.y ?? 0) || (na?.x ?? 0) - (nb?.x ?? 0);
+    });
+  });
+  const seen = new Set();
+  const ordered = [];
+  const walk = id => {
+    (byTo.get(id) || []).forEach(from => {
+      if (seen.has(from)) return;
+      seen.add(from);
+      walk(from);
+      const node = S.nodes.find(n => n.id === from);
+      if (!node || node.kind === 'output') return;
+      if (node.kind === 'subject') {
+        ordered.push({ kind: 'subject' });
+      } else if (node.kind === 'slot') {
+        ordered.push({ kind: 'slot', key: node.slot });
+      } else if (node.kind === 'ref') {
+        const r = (S.extraRefs || []).find(x => x.id === node.refId);
+        if (r) ordered.push({ kind: 'extra', rel: r.rel });
+      } else {
+        ordered.push({ kind: node.kind });
+      }
+    });
+  };
+  walk(out.id);
+  return ordered;
+}
+
 function syncNodes() {
   const keep = new Map(S.nodes.map(n => [n.id, n]));
   const next = [];
@@ -623,8 +676,13 @@ function syncNodes() {
     { refId: r.id, x: Number.isFinite(r.x) ? r.x : null, y: Number.isFinite(r.y) ? r.y : null }));
   put('n-out', 'output');
 
+  // 节点坐标单独存：节点会被重建，但位置不能跟着丢。
+  next.forEach(n => {
+    const p = (S.nodePos || {})[n.id];
+    if (Number.isFinite(p?.x) && Number.isFinite(p?.y)) { n.x = p.x; n.y = p.y; }
+  });
   // 新节点落到第一个空网格位；已有节点保留用户拖过的位置。
-  const occupied = new Set(next.filter(n => n.x != null).map(n => n.x + ':' + n.y));
+  const occupied = new Set(next.filter(n => n.x != null).map(n => Math.round(n.x) + ':' + Math.round(n.y)));
   const cols = gridCols();
   // 画布还没显示（宽度 0，比如首屏在素材库）时不落位：
   // 否则会按 1 列竖着堆，切到工作台后再也不会自动摆正。
@@ -632,7 +690,7 @@ function syncNodes() {
   let cell = 0;
   next.forEach(n => {
     if (n.x != null) return;
-    while (cell < 60) {
+    while (cell < 200) {
       const x = PAD_X + (cell % cols) * (NODE_W + NODE_GAP_X);
       const y = PAD_Y + Math.floor(cell / cols) * ROW_H;
       cell += 1;
@@ -640,6 +698,20 @@ function syncNodes() {
       if (!occupied.has(key)) { n.x = x; n.y = y; occupied.add(key); break; }
     }
   });
+  // 新节点默认接回输出；用户手动改过连线后就不再自动接管。
+  const ids = new Set(next.map(n => n.id));
+  S.edges = (S.edges || []).filter(e => ids.has(e.from) && ids.has(e.to));
+  if (!S.wireTouched) {
+    const out = next.find(n => n.kind === 'output');
+    if (out) {
+      next.forEach(n => {
+        if (n.kind === 'output') return;
+        if (!S.edges.some(e => e.from === n.id && e.to === out.id)) {
+          S.edges.push({ from: n.id, to: out.id });
+        }
+      });
+    }
+  }
   S.nodes = next;
 }
 
@@ -694,7 +766,7 @@ function renderNodes() {
   S.cols = colsNow;
   fixOverlap();
   const box = $('#nodes');
-  // 固定虚拟画布：节点多了往下长，由 .board 滚动，不再互相覆盖。
+  // 无限画布：按最右 / 最下节点撑出内容尺寸，视野由 pan/zoom 控制。
   const cols = Math.max(1, colsNow);
   // 画布高度要容纳最靠下的节点（用户可能把节点拖到别处），不能只按行数算。
   const rows = Math.max(1, Math.ceil(S.nodes.length / cols),
@@ -702,7 +774,17 @@ function renderNodes() {
   // 宽度同样按最靠右的节点撑开，栏宽收窄时节点不会被挤到画布外。
   const gridW = PAD_X * 2 + cols * NODE_W + (cols - 1) * NODE_GAP_X;
   const needW = Math.max(0, ...S.nodes.map(n => (n.x || 0) + NODE_W + PAD_X));
-  const cw = Math.max(gridW, needW);
+  // 允许把节点拖到负坐标：无限画布左侧也要留出空白。
+  const minX = Math.min(0, ...S.nodes.map(n => n.x || 0));
+  const minY = Math.min(0, ...S.nodes.map(n => n.y || 0));
+  const shiftX = minX < 0 ? -minX + PAD_X : 0;
+  const shiftY = minY < 0 ? -minY + PAD_Y : 0;
+  if (shiftX || shiftY) {
+    S.nodes.forEach(n => { n.x += shiftX; n.y += shiftY; S.nodePos[n.id] = { x: n.x, y: n.y }; });
+    if (shiftX) S.pan.x -= shiftX * (S.zoom || 1);
+    if (shiftY) S.pan.y -= shiftY * (S.zoom || 1);
+  }
+  const cw = Math.max(gridW, needW + shiftX);
   const ch = PAD_Y + rows * ROW_H + 30;
   box.style.width = cw + 'px';
   box.style.height = ch + 'px';
@@ -715,10 +797,12 @@ function renderNodes() {
     const no = slotIdx >= 0 ? String(slotIdx + 1).padStart(2, '0') : '';
     const folded = S.folded.has(n.id);
     const removable = n.kind !== 'output' && n.kind !== 'subject';
-  const x = Math.max(0, Math.min(cw - (folded ? 180 : NODE_W) - 8, n.x));
-  const y = Math.max(0, n.y);
+    const x = n.x;
+    const y = n.y;
     return `<div class="node ${n.kind === 'output' ? 'out' : ''} ${folded ? 'folded' : ''}"
         data-id="${n.id}" data-kind="${n.kind}" style="left:${Math.round(x)}px;top:${Math.round(y)}px">
+      ${n.kind === 'subject' ? '' : `<span class="n-port in" data-port="in" data-id="${n.id}" title="接入连线"></span>`}
+      ${n.kind === 'output' ? '' : `<span class="n-port out" data-port="out" data-id="${n.id}" title="从这里拖出连线"></span>`}
       <div class="n-head">
         ${no ? `<span class="n-no ${n.kind === 'output' ? 'zhu' : ''}">${no}</span>` : ''}
         <span class="n-title">${esc(title)}</span>
@@ -742,6 +826,7 @@ function renderNodes() {
     el.oncontextmenu = e => { e.preventDefault(); removeNode(el.dataset.id); };
   });
   initDrag();
+  initPorts();
   applyZoom();
   requestAnimationFrame(drawWires);
 }
@@ -759,6 +844,7 @@ function removeNode(id) {
   else if (n.kind === 'ref') {
     // 参考图只属于画布，删节点就是把它从本次送图里去掉。
     S.extraRefs = (S.extraRefs || []).filter(x => x.id !== n.refId);
+    S.edges = (S.edges || []).filter(e => e.from !== id && e.to !== id);
     renderNodes();
     renderLibSlots();
     paintSummary();
@@ -769,6 +855,8 @@ function removeNode(id) {
     S.slots.delete(n.slot);
     if (S.activeSlot === n.slot) S.activeSlot = null;
   }
+  // 删节点同时删掉它自己的连线，避免残留指向不存在节点的线。
+  S.edges = (S.edges || []).filter(e => e.from !== id && e.to !== id);
   renderLibSlots();
   renderSlots();
   paintSummary();
@@ -835,6 +923,8 @@ function promptPayload() {
     light: S.light, camera: S.camera, ratio: S.ratio, narrative: S.narrative,
     bg: S.bg, motif_name: S.motif, motif_path: S.motifPath,
     user_prompt: S.userPrompt,
+    // 连线顺序就是送图顺序：只送真正连到输出的节点，未连线的参考不参与。
+    ref_order: connectedRefSpec(),
     // 农产品确认后，预览要和真正发出去的一致；否则预览会一直显示「需要确认」。
     motif_confirmed: !!S.motifConfirmed,
     subject_path: S.subject,
@@ -990,6 +1080,12 @@ function saveCache() {
     }
     lastSnap = str;
     data.view = S.view || 'library';
+    data.nodePos = S.nodePos || {};
+    data.edges = S.edges || [];
+    data.wireTouched = !!S.wireTouched;
+    data.zoom = S.zoom || 1;
+    data.pan = S.pan || { x: 0, y: 0 };
+  data.refOrder = connectedRefSpec();
     localStorage.setItem(CACHE_KEY, JSON.stringify(data));
     const u = $('#btnUndo');
     if (u) u.disabled = !undoStack.length;
@@ -1023,6 +1119,21 @@ function applySnapshot(c, opt = {}) {
   if (Array.isArray(c.extraRefs)) {
     // 只恢复文件还在的参考图，避免刷新后出现一堆空白节点。
     S.extraRefs = c.extraRefs.filter(r => r && r.rel && r.id);
+  }
+  // 画布位置、连线、视野都跟着工作台一起恢复；只恢复合法值。
+  if (c.nodePos && typeof c.nodePos === 'object') {
+    S.nodePos = {};
+    Object.entries(c.nodePos).forEach(([id, p]) => {
+      if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) S.nodePos[id] = { x: p.x, y: p.y };
+    });
+  }
+  if (Array.isArray(c.edges)) {
+    S.edges = c.edges.filter(e => e && typeof e.from === 'string' && typeof e.to === 'string');
+  }
+  if (typeof c.wireTouched === 'boolean') S.wireTouched = c.wireTouched;
+  if (Number.isFinite(c.zoom)) S.zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, c.zoom));
+  if (c.pan && Number.isFinite(c.pan.x) && Number.isFinite(c.pan.y)) {
+    S.pan = { x: c.pan.x, y: c.pan.y };
   }
   return true;
 }
@@ -1196,6 +1307,7 @@ async function placeOrder() {
       user_prompt: S.userPrompt,
       provider: S.provider,
       bg: S.bg,
+      ref_order: connectedRefSpec(),
       slot_refs: S.slotRefs,
       camera_refs: S.cameraRefs,
       light_refs: S.lightRefs,
@@ -1688,29 +1800,81 @@ function drawWires() {
   const svg = $('#wire');
   if (!svg || getComputedStyle(svg).display === 'none') return;
   const nodes = $('#nodes');
-  svg.style.width = nodes.offsetWidth + 'px';
-  svg.style.height = nodes.offsetHeight + 'px';
-  const base = nodes.getBoundingClientRect();
-  const z = S.zoom || 1;
-  const n = k => {
-    const el = document.querySelector(`.node[data-id="${k}"]`);
-    if (!el) return null;
-    const r = el.getBoundingClientRect();
-    // 除以 zoom：把缩放后的屏幕尺寸还原成节点坐标系里的值。
-    return { x: (r.left - base.left) / z, y: (r.top - base.top) / z,
-             w: r.width / z, h: r.height / z };
+  const w = parseFloat(nodes.style.width) || nodes.offsetWidth || 0;
+  const h = parseFloat(nodes.style.height) || nodes.offsetHeight || 0;
+  svg.style.width = w + 'px';
+  svg.style.height = h + 'px';
+  svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+  // 连线层独立于节点层，跟着同一套 pan/zoom 变换。
+  svg.style.transform = `translate(${S.pan?.x || 0}px,${S.pan?.y || 0}px) scale(${S.zoom || 1})`;
+  // 直接用节点坐标算端口位置，不再读 getBoundingClientRect：
+  // 无限画布下节点可能被平移 / 缩放，读屏幕坐标再除 zoom 容易累积误差。
+  const geo = id => {
+    const n = S.nodes.find(x => x.id === id);
+    const el = document.querySelector(`.node[data-id="${id}"]`);
+    if (!n || !el) return null;
+    const folded = S.folded.has(id);
+    return { x: n.x, y: n.y, w: folded ? 172 : NODE_W, h: el.offsetHeight || 120 };
   };
-  const d = n('n-out');
-  if (!d) return;
-  svg.setAttribute('viewBox', `0 0 ${nodes.offsetWidth} ${nodes.offsetHeight}`);
-  svg.innerHTML = S.nodes.filter(x => x.kind !== 'output').map(x => {
-    const p = n(x.id);
-    if (!p) return '';
-    const y1 = p.y + p.h / 2, y2 = d.y + d.h / 2;
-    const x1 = p.x + p.w, x2 = d.x, mx = (x1 + x2) / 2;
-    return `<path d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}"/>
-      <circle cx="${x1}" cy="${y1}" r="3"/><circle cx="${x2}" cy="${y2}" r="3"/>`;
-  }).join('');
+  const paths = [];
+  (S.edges || []).forEach(e => {
+    const a = geo(e.from), b = geo(e.to);
+    if (!a || !b) return;
+    // 端口画在节点外侧 7px，连线也从端口圆心出发，和看到的圆点对齐。
+    const x1 = a.x + a.w + 7, y1 = a.y + a.h / 2;
+    const x2 = b.x - 7, y2 = b.y + b.h / 2;
+    const mx = Math.max(x1 + 36, (x1 + x2) / 2);
+    const d = `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`;
+    const sel = S.selEdge === e.from + '>' + e.to;
+    paths.push(`<path class="${sel ? 'sel' : ''}" data-edge="${e.from}>${e.to}" d="${d}"/>`);
+    // 透明粗线：细虚线很难点中，单独接点击。
+    paths.push(`<path class="hit" data-edge="${e.from}>${e.to}" d="${d}"/>`);
+  });
+  svg.innerHTML = paths.join('');
+  // 多条线交叉时，浏览器只会命中最上层；这里按「点到线的距离」选最近一条，
+  // 避免用户明明点在 A 线上却选中了压在上面的 B 线。
+  const nearestEdge = ev => {
+    const ctm = svg.getScreenCTM();
+    if (!ctm) return null;
+    const pt = new DOMPoint(ev.clientX, ev.clientY).matrixTransform(ctm.inverse());
+    let best = null, bestD = 18;
+    $$('#wire path.hit').forEach(p => {
+      const len = p.getTotalLength();
+      // 采样 40 段足够定位一条贝塞尔曲线，成本可忽略。
+      for (let i = 0; i <= 40; i++) {
+        const q = p.getPointAtLength(len * i / 40);
+        const d = Math.hypot(q.x - pt.x, q.y - pt.y);
+        if (d < bestD) { bestD = d; best = p.dataset.edge; }
+      }
+    });
+    return best;
+  };
+  svg.onclick = ev => {
+    // 画布平移 / 节点拖动也会冒泡到 SVG；只处理真正落在连线附近的情况。
+    if (S.panning || document.body.classList.contains('node-dragging')) return;
+    const key = nearestEdge(ev);
+    if (!key) return;
+    ev.stopPropagation();
+    S.selEdge = S.selEdge === key ? '' : key;
+    drawWires();
+  };
+  svg.ondblclick = ev => {
+    const key = nearestEdge(ev);
+    if (!key) return;
+    ev.stopPropagation();
+    dropEdge(key);
+  };
+}
+
+function dropEdge(key) {
+  const [from, to] = String(key || '').split('>');
+  if (!from || !to) return;
+  S.edges = (S.edges || []).filter(e => !(e.from === from && e.to === to));
+  S.wireTouched = true;
+  if (S.selEdge === key) S.selEdge = '';
+  drawWires();
+  saveCache();
+  toast('已断开这条连线');
 }
 
 function bind() {
@@ -1808,6 +1972,7 @@ function bind() {
     // 整理只重排位置，不复活已删除的节点。
     layoutNodes();
     renderNodes();
+    fitView();
     toast('已按「素材 → 输出」分层重排 ' + S.nodes.length + ' 个节点');
   });
   on('#btnZoomIn', () => setZoom((S.zoom || 1) + ZOOM_STEP));
@@ -2001,6 +2166,91 @@ function initDrag() {
   });
 }
 
+/* ---------------- 自由连线 ---------------- */
+// 从节点右侧端口拖到另一个节点左侧端口即可连线。
+// 连线决定参考图送进模型的顺序：同一层的连线越靠前，参考图越靠前。
+function initPorts() {
+  $$('#nodes .n-port').forEach(port => {
+    port.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (innerWidth <= 1100) return;
+      startWireDrag(e, port.dataset.id, port.dataset.port);
+    });
+  });
+}
+
+function startWireDrag(e, id, dir) {
+  const svg = $('#wire');
+  const nodes = $('#nodes');
+  const layer = $('#zoomLayer');
+  if (!svg || !nodes || !layer) return;
+  const z = S.zoom || 1;
+  const rect = nodes.getBoundingClientRect();
+  // 屏幕坐标 → 画布坐标。
+  const toCanvas = ev => ({
+    x: (ev.clientX - rect.left) / z,
+    y: (ev.clientY - rect.top) / z,
+  });
+  const fromId = dir === 'out' ? id : '';
+  const toId = dir === 'in' ? id : '';
+  const p0 = toCanvas(e);
+  const tmp = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  tmp.setAttribute('class', 'temp');
+  svg.appendChild(tmp);
+  document.body.classList.add('node-dragging');
+
+  const draw = ev => {
+    const p = toCanvas(ev);
+    const a = dir === 'out' ? p0 : p;
+    const b = dir === 'out' ? p : p0;
+    const mx = Math.max(a.x + 30, (a.x + b.x) / 2);
+    tmp.setAttribute('d', `M${a.x},${a.y} C${mx},${a.y} ${mx},${b.y} ${b.x},${b.y}`);
+  };
+  const up = ev => {
+    tmp.remove();
+    document.body.classList.remove('node-dragging');
+    window.removeEventListener('pointermove', draw);
+    window.removeEventListener('pointerup', up);
+    window.removeEventListener('pointercancel', up);
+    // 端口在 hover 时会放大，松手点可能落在相邻的节点体上；
+    // 用 12px 容差找最近端口，避免「明明对准了却连不上」。
+    const target = nearestPort(ev.clientX, ev.clientY, 14);
+    if (!target) return;
+    const other = target.dataset.id;
+    const otherDir = target.dataset.port;
+    if (!other || other === id) return;
+    let from = fromId, to = toId;
+    if (dir === 'out' && otherDir === 'in') { from = id; to = other; }
+    else if (dir === 'in' && otherDir === 'out') { from = other; to = id; }
+    else return;
+    if (!from || !to) return;
+    const exists = (S.edges || []).some(x => x.from === from && x.to === to);
+    if (exists) return toast('这条线已经连上了', 'warn');
+    S.edges = [...(S.edges || []), { from, to }];
+    S.wireTouched = true;
+    drawWires();
+    saveCache();
+    toast('已连线：参考顺序按连线从上到下');
+  };
+  window.addEventListener('pointermove', draw);
+  window.addEventListener('pointerup', up);
+  window.addEventListener('pointercancel', up);
+}
+
+function nearestPort(x, y, pad = 12) {
+  let best = null, bestD = Infinity;
+  $$('#nodes .n-port').forEach(el => {
+    const r = el.getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    const dx = Math.max(r.left - pad - x, 0, x - (r.right + pad));
+    const dy = Math.max(r.top - pad - y, 0, y - (r.bottom + pad));
+    const d = Math.hypot(dx, dy) || Math.hypot(x - cx, y - cy) / 10;
+    if (d < bestD) { bestD = d; best = el; }
+  });
+  return bestD <= pad ? best : null;
+}
+
 // 键盘快捷键：只在非输入态生效，避免把用户正在打的字吞掉。
 function bindShortcuts() {
   window.addEventListener('keydown', e => {
@@ -2009,7 +2259,14 @@ function bindShortcuts() {
       || t.tagName === 'SELECT' || t.isContentEditable);
     const mod = e.ctrlKey || e.metaKey;
     if (!mod) {
+      // 选中连线后按 Delete / Backspace 断开；输入框里不抢键。
+      if ((e.key === 'Delete' || e.key === 'Backspace') && !typing && S.selEdge) {
+        e.preventDefault();
+        dropEdge(S.selEdge);
+        return;
+      }
       if (e.key === 'Escape') {
+        if (S.selEdge) { S.selEdge = ''; drawWires(); return; }
         $('#modal').classList.remove('on');
         closePicker();
         $('#addMenu')?.classList.remove('on');
@@ -2101,7 +2358,6 @@ const ZOOM_MIN = 0.4, ZOOM_MAX = 1.6, ZOOM_STEP = 0.1;
 function setZoom(z, anchor) {
   const board = $('#board');
   const layer = $('#zoomLayer');
-  const inner = $('#zoomInner');
   if (!board || !layer) return;
   const next = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z));
   const prev = S.zoom || 1;
@@ -2110,30 +2366,26 @@ function setZoom(z, anchor) {
   const r = board.getBoundingClientRect();
   const rx = anchor ? anchor.x : r.width / 2;
   const ry = anchor ? anchor.y : r.height / 2;
-  // 锚点在内容坐标系里的位置（缩放前）。
-  const cx = (board.scrollLeft + rx) / prev;
-  const cy = (board.scrollTop + ry) / prev;
+  // 屏幕点换算到画布坐标：canvas = (screen - pan) / zoom。
+  const cx = (rx - (S.pan?.x || 0)) / prev;
+  const cy = (ry - (S.pan?.y || 0)) / prev;
   S.zoom = next;
+  // 缩放后把同一个画布点重新对齐到鼠标位置。
+  S.pan = { x: rx - cx * next, y: ry - cy * next };
   applyZoom();
-  // 缩放后把同一个内容点重新对齐到鼠标位置。
-  board.scrollLeft = cx * next - rx;
-  board.scrollTop = cy * next - ry;
   drawWires();
   saveCache();
 }
 
 function applyZoom() {
   const layer = $('#zoomLayer');
-  const inner = $('#zoomInner');
+  const svg = $('#wire');
   const nodes = $('#nodes');
-  if (!layer || !inner || !nodes) return;
+  if (!layer || !nodes) return;
   // 窄屏是上下堆叠的静态网格，缩放层会把页面撑出横向滚动，直接关掉。
   if (innerWidth <= 1100) {
     layer.style.transform = '';
-    layer.style.width = '';
-    layer.style.height = '';
-    inner.style.width = '';
-    inner.style.height = '';
+    if (svg) svg.style.transform = '';
     return;
   }
   const z = S.zoom || 1;
@@ -2143,46 +2395,100 @@ function applyZoom() {
   const h = parseFloat(nodes.style.height) || nodes.offsetHeight || 0;
   layer.style.width = w + 'px';
   layer.style.height = h + 'px';
-  layer.style.transform = 'scale(' + z + ')';
-  // 外层按缩放后的尺寸占位，父级才有正确的滚动范围。
-  inner.style.width = Math.round(w * z) + 'px';
-  inner.style.height = Math.round(h * z) + 'px';
+  const px = S.pan?.x || 0, py = S.pan?.y || 0;
+  layer.style.transform = `translate(${px}px,${py}px) scale(${z})`;
+  if (svg) svg.style.transform = `translate(${px}px,${py}px) scale(${z})`;
   const btn = $('#btnZoomReset');
   if (btn) btn.textContent = Math.round(z * 100) + '%';
+}
+
+// 把全部节点放回可视区：整理 / 首次进工作台时用，避免节点在视野外找不到。
+function fitView() {
+  const board = $('#board');
+  const nodes = $('#nodes');
+  if (!board || !nodes || innerWidth <= 1100) return;
+  const list = S.nodes.filter(n => Number.isFinite(n.x) && Number.isFinite(n.y));
+  if (!list.length) return;
+  const minX = Math.min(...list.map(n => n.x));
+  const minY = Math.min(...list.map(n => n.y));
+  const maxX = Math.max(...list.map(n => n.x + NODE_W));
+  const maxY = Math.max(...list.map(n => n.y + 150));
+  const pad = 40;
+  const bw = board.clientWidth, bh = board.clientHeight;
+  const z = Math.max(ZOOM_MIN, Math.min(1, (bw - pad * 2) / Math.max(1, maxX - minX),
+    (bh - pad * 2) / Math.max(1, maxY - minY)));
+  S.zoom = z;
+  // 内容居中；节点少于半屏时贴左上，避免大片空白。
+  S.pan = {
+    x: Math.min(pad, (bw - (maxX - minX) * z) / 2) - minX * z,
+    y: Math.min(pad, (bh - (maxY - minY) * z) / 2) - minY * z,
+  };
+  applyZoom();
+  drawWires();
+  saveCache();
 }
 
 function initBoardZoom() {
   const board = $('#board');
   if (!board) return;
+  // 滚轮直接缩放（不用按 Ctrl）：触控板和鼠标都能用。
   board.addEventListener('wheel', e => {
-    if (!e.ctrlKey && !e.metaKey) return;
+    // 任务卡 / 下拉菜单内部滚动时不抢事件。
+    if (e.target.closest('.job')) return;
     e.preventDefault();
     const r = board.getBoundingClientRect();
-    const dir = e.deltaY > 0 ? -1 : 1;
-    setZoom((S.zoom || 1) + dir * ZOOM_STEP, { x: e.clientX - r.left, y: e.clientY - r.top });
+    // 触控板双指捏合会带 ctrlKey；鼠标滚轮则按 delta 大小连续缩放。
+    const factor = e.ctrlKey ? Math.exp(-e.deltaY * 0.01) : Math.exp(-e.deltaY * 0.0015);
+    setZoom((S.zoom || 1) * factor, { x: e.clientX - r.left, y: e.clientY - r.top });
   }, { passive: false });
 
-  // 空白处拖动 = 平移画布；节点和工具栏上的按下不参与。
+  // 空白处拖动 / 中键 / 空格+拖动 = 平移画布；节点和工具栏上的按下不参与。
   board.addEventListener('pointerdown', e => {
-    if (e.button !== 0 && e.button !== 1) return;
-    if (e.target.closest('.node,.board-tools,.job,.job-pill,button,a,input,textarea,select')) return;
+    // 点在连线上时不启动平移，否则一次点击会被当成「拖 0 像素」，
+    // 松手后还会把刚选中的线取消。
+    if (e.target.closest?.('svg.wire')) return;
+    const onBlank = !e.target.closest('.node,.board-tools,.job,.job-pill,button,a,input,textarea,select,.n-port');
+    const spacePan = !!S.spaceDown;
+    if (!(e.button === 1 || (e.button === 0 && (onBlank || spacePan)))) return;
     e.preventDefault();
     const sx = e.clientX, sy = e.clientY;
-    const l0 = board.scrollLeft, t0 = board.scrollTop;
+    const p0 = { x: S.pan?.x || 0, y: S.pan?.y || 0 };
     board.classList.add('panning');
     const move = ev => {
-      board.scrollLeft = l0 - (ev.clientX - sx);
-      board.scrollTop = t0 - (ev.clientY - sy);
+      S.pan = { x: p0.x + (ev.clientX - sx), y: p0.y + (ev.clientY - sy) };
+      applyZoom();
+      drawWires();
     };
     const up = () => {
       board.classList.remove('panning');
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
+      saveCache();
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
     window.addEventListener('pointercancel', up);
+  });
+  // 双击空白：把全部节点拉回视野，和「整理」的收尾一致。
+  board.addEventListener('dblclick', e => {
+    if (e.target.closest?.('.node,.board-tools,.job,button,a,input,textarea,select')) return;
+    fitView();
+  });
+
+  // 空格按住 = 临时抓手；只影响画布，不干扰输入框。
+  window.addEventListener('keydown', e => {
+    if (e.code !== 'Space' || e.repeat) return;
+    const t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+    S.spaceDown = true;
+    board.classList.add('space');
+    e.preventDefault();
+  });
+  window.addEventListener('keyup', e => {
+    if (e.code !== 'Space') return;
+    S.spaceDown = false;
+    board.classList.remove('space');
   });
 }
 
@@ -2259,13 +2565,10 @@ function initSplitters() {
 function startNodeDrag(e, el) {
   if (innerWidth <= 1100) return;
   if (e.button !== 0) return;
-  if (e.target.closest('button,textarea,input,select,.chip,a')) return;
+  if (e.target.closest('button,textarea,input,select,.chip,a,.n-port')) return;
   e.preventDefault();
-  const box = $('#nodes').getBoundingClientRect();
-  const r = el.getBoundingClientRect();
   const z = S.zoom || 1;
   // 屏幕位移换算回画布坐标，缩放后拖动才不会「跟手但跑偏」。
-  const ox = (e.clientX - r.left) / z, oy = (e.clientY - r.top) / z;
   const node = S.nodes.find(n => n.id === el.dataset.id);
   const startX = node ? node.x : 0, startY = node ? node.y : 0;
   let moved = false;
@@ -2274,8 +2577,9 @@ function startNodeDrag(e, el) {
 
   const move = ev => {
     if (Math.abs(ev.clientX - e.clientX) > 2 || Math.abs(ev.clientY - e.clientY) > 2) moved = true;
-    const rawX = Math.max(0, Math.min(box.width / z - NODE_W, startX + (ev.clientX - e.clientX) / z));
-    const rawY = Math.max(0, Math.min(box.height / z - 40, startY + (ev.clientY - e.clientY) / z));
+    // 不夹在画布内：无限画布允许拖到任意方向，内容尺寸会自动跟着长。
+    const rawX = startX + (ev.clientX - e.clientX) / z;
+    const rawY = startY + (ev.clientY - e.clientY) / z;
     // 吸附只影响当前拖动的这个节点，别的节点保持原位。
     const snapped = moved
       ? snapNode(el.dataset.id, rawX, rawY, el.offsetWidth || NODE_W, el.offsetHeight || 120)
@@ -2283,6 +2587,7 @@ function startNodeDrag(e, el) {
     el.style.left = Math.round(snapped.x) + 'px';
     el.style.top = Math.round(snapped.y) + 'px';
     if (node) { node.x = Math.round(snapped.x); node.y = Math.round(snapped.y); }
+    if (node) S.nodePos[node.id] = { x: node.x, y: node.y };
     // 参考图的位置另存一份到它自己的数据上，节点重建后不会跳回原位。
     if (node && node.kind === 'ref') {
       const ref = (S.extraRefs || []).find(x => x.id === node.refId);
@@ -2297,7 +2602,11 @@ function startNodeDrag(e, el) {
     window.removeEventListener('pointermove', move);
     window.removeEventListener('pointerup', up);
     window.removeEventListener('pointercancel', up);
-    if (moved) saveCache();
+    if (moved) {
+      saveCache();
+      // 拖出原内容边界时，重新渲染会把画布尺寸撑大。
+      renderNodes();
+    }
   };
   window.addEventListener('pointermove', move);
   window.addEventListener('pointerup', up);

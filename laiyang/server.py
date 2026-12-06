@@ -129,7 +129,7 @@ def _raw_bytes(im):
     return buf.getvalue()
 
 
-def _read_ref(rel, role, label=""):
+def _read_ref(rel, role, label="", slot="", ref_id=""):
     """把一个相对路径读成 provider 参考图；不存在或不是图片就跳过。"""
     fp = _resolve(rel)
     if not fp or not os.path.isfile(fp):
@@ -140,7 +140,8 @@ def _read_ref(rel, role, label=""):
         mime = mimetypes.guess_type(fp)[0] or "image/png"
         with open(fp, "rb") as f:
             return {"bytes": f.read(), "mime": mime, "role": role,
-                    "label": label or os.path.basename(fp), "path": rel}
+                    "label": label or os.path.basename(fp), "path": rel,
+                    "slot": slot, "ref_id": ref_id}
     except Exception:
         return None
 
@@ -277,6 +278,7 @@ def _ref_set(data, slot):
 
     顺序固定，前端和提示词都用同一套编号，避免「传了但没用上」。
     图位是构图，背景是环境空镜，两者分开：这是「姿势 vs 场景」的对应关系。
+    ref_order 是用户在画布上连线的顺序；给了就按它排，没给的节点不进图。
     """
     refs = []
     slot_refs = data.get("slot_refs") or {}
@@ -293,21 +295,22 @@ def _ref_set(data, slot):
         r = _read_ref(data["subject_path"], "subject", "商品主体")
         if r:
             refs.append(r)
+    rest = []
     r = _read_ref(slot_refs.get(slot) or _cat_preset_rel("slot", category, slot),
-                  "slot", "构图参考")
+                  "slot", "构图参考", slot=slot)
     if r:
-        refs.append(r)
+        rest.append(r)
     r = _read_ref(camera_refs.get(camera) or _cat_preset_rel("camera", category, camera),
                   "camera", "机位参考")
     if r:
-        refs.append(r)
+        rest.append(r)
     r = _read_ref(light_refs.get(light) or _cat_preset_rel("light", category, light),
                   "light", "光位参考")
     if r:
-        refs.append(r)
+        rest.append(r)
     r = _read_ref(bg_refs.get(bg) or (_preset_rel("bg-" + bg) if bg else ""), "background", "背景空镜")
     if r:
-        refs.append(r)
+        rest.append(r)
     # 纹样是商品表面的花纹：把纹样图作为参考送进模型，让它画在器表 / 布面上。
     motif_path = data.get("motif_path") or motif_refs.get(data.get("motif_name") or "")
     if not motif_path and data.get("motif_name"):
@@ -315,14 +318,46 @@ def _ref_set(data, slot):
     if motif_path:
         r = _read_ref(motif_path, "motif", "纹样母题")
         if r:
-            refs.append(r)
+            rest.append(r)
     r = _read_ref(data.get("scene_ref"), "scene", "场景模板")
     if r:
-        refs.append(r)
-    for rel in (data.get("extra_refs") or [])[:3]:
-        r = _read_ref(rel, "extra", "补充参考")
+        rest.append(r)
+    for i, rel in enumerate((data.get("extra_refs") or [])[:3]):
+        # extra_refs 只传路径；ref_id 用来和前端节点 id（n-ref-xxx）对上。
+        r = _read_ref(rel, "extra", "补充参考", ref_id=str(i))
         if r:
-            refs.append(r)
+            rest.append(r)
+
+    # 连线顺序：前端传 [{kind:'slot',key:'hero'}, {kind:'camera'}, {kind:'extra',rel:'…'}]。
+    # 只保留真正连到输出的节点；没连线时不限制（兼容旧存档与接口调用）。
+    order = data.get("ref_order")
+    if isinstance(order, list) and order:
+        pool = {r["role"]: [] for r in rest}
+        for r in rest:
+            pool.setdefault(r["role"], []).append(r)
+        picked = []
+        for item in order:
+            if not isinstance(item, dict):
+                continue
+            kind = str(item.get("kind") or "")
+            if kind == "slot":
+                slot_key = item.get("key")
+                for r in pool.get("slot", []):
+                    if r.get("slot") == slot_key and r not in picked:
+                        picked.append(r)
+            elif kind == "extra":
+                rel = item.get("rel")
+                for r in pool.get("extra", []):
+                    if r.get("path") == rel and r not in picked:
+                        picked.append(r)
+                        break
+            else:
+                for r in pool.get(kind, []):
+                    if r not in picked:
+                        picked.append(r)
+        if picked:
+            rest = picked
+    refs.extend(rest)
     return refs
 
 

@@ -264,6 +264,35 @@ class ApiTests(unittest.TestCase):
             server.decide_mode(TextOnly(), True)
         self.assertIn("图生图", str(cm.exception))
 
+    def test_ref_order_follows_canvas_wires(self):
+        """画布连线顺序就是送图顺序；断开的参考不再进入模型。"""
+        st = self.get("/api/state")
+        cat = st["categories"][0]
+        subj = next(s for s in cat["subjects"] if s["alpha"])
+        base = {
+            "category": cat["key"], "subject_path": subj["rel"],
+            "slots": ["hero"], "selling_points": cat["points"][:1],
+            "provider": "mock", "camera": "front", "light": "natural",
+            "narrative": "standard", "bg": "studio-white",
+        }
+        # 只连主体、构图、光位；机位与背景被断开，不应出现在参考图里。
+        body = dict(base, ref_order=[
+            {"kind": "subject"},
+            {"kind": "slot", "key": "hero"},
+            {"kind": "light"},
+        ])
+        r = self.post("/api/order", body)
+        self.assertTrue(r["ok"])
+        refs = r["items"][0]["verify"]["refs"]
+        roles = [x["role"] for x in refs]
+        self.assertEqual(roles[0], "subject")
+        self.assertIn("slot", roles)
+        self.assertIn("light", roles)
+        self.assertNotIn("camera", roles)
+        self.assertNotIn("background", roles)
+        # 顺序：主体在最前，光位在构图之后。
+        self.assertLess(roles.index("slot"), roles.index("light"))
+
     def test_library_has_ai_presets(self):
         """机位/光位/背景/纹样都应有成组预设图，而不是只有文字。"""
         lib = self.get("/api/state")["library"]

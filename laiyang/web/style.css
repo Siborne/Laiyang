@@ -230,17 +230,17 @@ textarea#userPrompt:focus{outline:none;border-color:var(--zhu);box-shadow:0 0 0 
   color:var(--ink-2);padding:6px 12px;transition:.15s;white-space:nowrap}
 .tbtn:hover{border-color:var(--ink-4);color:var(--ink)}
 
-.board{flex:1;min-height:0;position:relative;overflow:auto;
+.board{flex:1;min-height:0;position:relative;overflow:hidden;touch-action:none;isolation:isolate;
   background-image:radial-gradient(circle,#D9CFBF 1px,transparent 1px);background-size:22px 22px}
 .board.panning{cursor:grabbing}
 .board.panning *{cursor:grabbing!important}
-/* 缩放层：transform-origin 固定在左上角，缩放后画布仍可滚动，不裁掉右侧节点。 */
-/* 外层按缩放后的尺寸占位（撑出滚动条），内层负责 transform 缩放。 */
-.zoom-inner{position:absolute;left:0;top:0;min-width:1px;min-height:1px}
-.zoom-layer{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform}
-.nodes{position:absolute;left:0;top:0;min-height:600px}
+.board.space{cursor:grab}
+.board.space *{cursor:grab!important}
+/* 无限画布：translate 负责平移，scale 负责缩放；不再依赖滚动条。 */
+.zoom-layer{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform;pointer-events:none}
+.nodes{position:absolute;left:0;top:0;min-height:600px;pointer-events:none}
 .node{position:absolute;width:214px;background:#fff;border:1px solid var(--line);border-radius:var(--r-md);
-  padding:8px;box-shadow:var(--sh);cursor:grab;touch-action:none;user-select:none}
+  padding:8px;box-shadow:var(--sh);cursor:grab;touch-action:none;user-select:none;pointer-events:auto}
 .node.dragging{cursor:grabbing;box-shadow:var(--sh-2);z-index:20}
 .node.dragging *{cursor:grabbing!important}
 body.node-dragging{cursor:grabbing}
@@ -276,9 +276,27 @@ body.node-dragging *{cursor:grabbing!important;user-select:none!important}
 .n-cap b{color:var(--zhu)}
 .node.out{border-color:var(--zhu);box-shadow:0 0 0 1px rgba(179,58,43,.16),var(--sh-2)}
 .node.out .n-body{background:repeating-linear-gradient(135deg,#FDF7F5 0 8px,#FBF1EE 8px 16px)}
-svg.wire{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+/* SVG 本身不吃事件；只有透明粗线接点击，否则整层会挡住节点。 */
+/* 连线层在节点层之上，但只有 16px 透明命中带吃事件；节点仍可正常拖动。 */
+/* 连线层在节点之上，但不能盖住工具栏：工具栏 z-index 更高。 */
+svg.wire{position:absolute;left:0;top:0;pointer-events:none;overflow:visible;z-index:3;
+  transform-origin:0 0;will-change:transform;clip-path:inset(0)}
+/* SVG 的 pointer-events:none 会让子元素也失效；这里把命中层单独恢复。 */
+svg.wire path.hit{pointer-events:stroke}
 svg.wire path{fill:none;stroke:#D6C9B6;stroke-width:1.5;stroke-dasharray:5 5}
-svg.wire circle{fill:var(--zhu)}
+svg.wire path.sel{stroke:var(--zhu);stroke-width:2.4;stroke-dasharray:none}
+svg.wire path.temp{stroke:var(--zhu);stroke-width:2;stroke-dasharray:4 4}
+/* 细线不好点，叠一条透明粗线专门接事件。 */
+/* 命中判定由 JS 按距离计算，透明粗线只负责让整层可点。 */
+svg.wire path.hit{stroke:transparent;stroke-width:16;stroke-dasharray:none;pointer-events:stroke;cursor:pointer}
+svg.wire circle{fill:var(--zhu);pointer-events:none}
+/* 节点端口：从右侧拖出、拖到左侧接入。 */
+.n-port{position:absolute;top:50%;width:12px;height:12px;margin-top:-6px;border-radius:50%;
+  background:#fff;border:1.5px solid #C9B99F;z-index:7;cursor:crosshair;transition:.12s}
+.n-port.in{left:-7px}
+.n-port.out{right:-7px}
+.n-port:hover{background:var(--zhu);border-color:var(--zhu);transform:scale(1.25)}
+.node.out .n-port.in{background:var(--zhu);border-color:var(--zhu)}
 /* 拖动吸附参考线：只在拖动时出现，松手即消失。 */
 .guide{position:absolute;pointer-events:none;z-index:3;opacity:0;transition:opacity .1s}
 .guide.on{opacity:1}
@@ -287,7 +305,7 @@ svg.wire circle{fill:var(--zhu)}
 .drag-tip{position:sticky;left:14px;bottom:10px;display:inline-block;margin:0 0 8px 14px;
   padding:4px 9px;border-radius:999px;background:rgba(251,247,239,.92);
   font-size:10.5px;color:var(--ink-4);pointer-events:none}
-.board-tools{position:absolute;right:12px;top:12px;display:flex;gap:5px;z-index:5}
+.board-tools{position:absolute;right:12px;top:12px;display:flex;gap:5px;z-index:6}
 .bt{font-size:11px;color:var(--ink-2);background:#fff;border:1px solid var(--line);border-radius:999px;
   padding:5px 11px;box-shadow:var(--sh)}
 .bt:hover{border-color:var(--ink-4);color:var(--ink)}
@@ -992,19 +1010,18 @@ body.lb-open{overflow:hidden}
   .stage{grid-template-columns:1fr 1fr;grid-template-areas:"canvas canvas" "left right";align-items:start;height:auto;min-height:0}
   /* 窄屏改为上下堆叠，分隔条没有意义，直接隐藏。 */
   .splitter{display:none}
-  /* 窄屏不用缩放层：让它回到普通文档流，否则绝对定位的像素宽度会撑破页面。 */
-  .zoom-inner{position:static;width:auto!important;height:auto!important}
+  /* 窄屏不用无限画布：让它回到普通文档流，否则绝对定位的像素宽度会撑破页面。 */
   .zoom-layer{position:static;width:auto!important;height:auto!important;transform:none!important}
   .canvas{grid-area:canvas;min-height:460px;height:auto;overflow:visible}
   .rail:first-child{grid-area:left}
   .rail.right{grid-area:right}
   .rail{overflow:visible;height:auto}
-  .board{overflow:visible;min-height:0}
+  .board{overflow:visible;min-height:0;touch-action:auto}
   .nodes{position:static;width:auto!important;height:auto!important;min-width:0;min-height:0;
     display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:56px 16px 16px}
   .node{position:static;width:auto;cursor:default}
   .node .n-title,.node{cursor:default}
-  svg.wire,.drag-tip{display:none}
+  svg.wire,.drag-tip,.n-port{display:none}
   .cta{position:static}
   .shelf-wrap{grid-template-columns:1fr}
 }

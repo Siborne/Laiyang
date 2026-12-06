@@ -135,7 +135,7 @@
           <button class="on" data-tab="board">编排</button>
           <button data-tab="gallery">图集</button>
         </div>
-        <span class="c-hint">节点可自由拖动 · 参考图可上传 · 删节点即移除该参考</span>
+        <span class="c-hint">空白处拖动平移 · 滚轮缩放 · 双击空白回到全景 · 节点圆点可拉线 · 选中线 Delete 断开</span>
         <div class="c-tools">
           <button class="tbtn" id="btnUndo" title="撤销上一步（Ctrl / ⌘ + Z）" disabled>撤销</button>
           <button class="tbtn" id="btnExport">整包导出</button>
@@ -144,24 +144,23 @@
       </div>
 
       <div class="board" id="board">
-        <div class="zoom-inner" id="zoomInner">
-          <div class="zoom-layer" id="zoomLayer">
-            <svg class="wire" id="wire" preserveAspectRatio="none"></svg>
-            <div class="nodes" id="nodes"></div>
-            <div class="guide v" id="guideV"></div>
-            <div class="guide h" id="guideH"></div>
-          </div>
-        </div>
+        <!-- 工具栏固定在视口，不跟着画布平移 / 缩放。 -->
         <div class="board-tools">
           <button class="bt" id="btnAddNode" title="添加参考节点">＋ 节点</button>
           <div class="add-menu" id="addMenu"></div>
           <button class="bt" id="btnFoldAll" title="折叠/展开全部节点">折叠</button>
           <button class="bt" id="btnTidy" title="重新排列">整理</button>
           <span class="zoom-box">
-            <button class="bt" id="btnZoomOut" title="缩小（Ctrl + 滚轮）">－</button>
+            <button class="bt" id="btnZoomOut" title="缩小（滚轮）">－</button>
             <button class="bt zoom-val" id="btnZoomReset" title="恢复 100%">100%</button>
-            <button class="bt" id="btnZoomIn" title="放大（Ctrl + 滚轮）">＋</button>
+            <button class="bt" id="btnZoomIn" title="放大（滚轮）">＋</button>
           </span>
+        </div>
+        <svg class="wire" id="wire" preserveAspectRatio="none"></svg>
+        <div class="zoom-layer" id="zoomLayer">
+          <div class="nodes" id="nodes"></div>
+          <div class="guide v" id="guideV"></div>
+          <div class="guide h" id="guideH"></div>
         </div>
         <!-- 出图进度：留在工作台里，不跳页；完成后可最小化 -->
         <div class="job" id="job" aria-live="polite">
