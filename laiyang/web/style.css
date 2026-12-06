@@ -373,6 +373,123 @@ svg.wire circle{fill:var(--zhu)}
 
 /* ---------- 图集 ---------- */
 
+/* 每次发样 = 一个方块组。组内一行至少 6 个缩略图，窄屏自动减少。 */
+.set-grid{display:flex;flex-direction:column;gap:18px}
+
+/* 右上角「图集 / 展开」分段切换 */
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:999px;overflow:hidden;background:#fff}
+.seg button{border:none;background:transparent;padding:6px 15px;font-size:11.5px;
+  color:var(--ink-3);cursor:pointer;letter-spacing:.5px}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button.on{background:var(--ink);color:#fff}
+
+/* 图集：正方形卡片，缩略图在卡内错位堆叠 */
+.stack-grid{display:grid;gap:16px;
+  grid-template-columns:repeat(auto-fill,minmax(210px,1fr))}
+.stack-card{position:relative;aspect-ratio:1;display:flex;flex-direction:column;
+  border:1px solid var(--line);border-radius:var(--r-md);background:#fff;
+  padding:12px;text-align:left;cursor:pointer;overflow:hidden;
+  box-shadow:var(--sh);transition:.16s}
+.stack-card:hover{border-color:var(--zhu);box-shadow:var(--sh-2);transform:translateY(-2px)}
+.sc-stack{position:relative;flex:1 1 auto;min-height:0;display:block}
+/* 三张缩略图各错开一点，做出「一叠样张」的厚度感。 */
+.sc-img{position:absolute;width:70%;aspect-ratio:1;object-fit:cover;
+  border-radius:6px;border:1px solid rgba(27,25,23,.10);
+  box-shadow:0 4px 12px rgba(27,25,23,.12);background:#F5F1E7}
+.sc-i0{left:0;top:8%;transform:rotate(-5deg);z-index:1}
+.sc-i1{left:15%;top:4%;transform:rotate(2deg);z-index:2}
+.sc-i2{left:30%;top:0;transform:rotate(7deg);z-index:3}
+/* 只有一张时不要歪，居中放大。 */
+.sc-img:only-of-type{position:relative;left:0;top:0;transform:none;width:100%;margin:0 auto}
+.sc-count{position:absolute;right:2px;bottom:2px;z-index:4;font-size:10px;
+  padding:2px 8px;border-radius:999px;background:var(--ink);color:#fff;letter-spacing:.5px}
+.sc-meta{flex:0 0 auto;padding-top:10px;min-width:0}
+.sc-meta b{display:block;font-size:12px;font-weight:600;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sc-meta small{display:block;margin-top:2px;font-size:9.5px;color:var(--ink-4)}
+
+/* 展开：所有成品平铺，点一张先放大 */
+.all-grid{display:grid;gap:12px;
+  grid-template-columns:repeat(auto-fill,minmax(calc((100% - 60px) / 6),1fr))}
+.all-cell{margin:0;cursor:pointer;min-width:0}
+.all-cell img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:6px;display:block;
+  border:1px solid var(--line-2);background:#F5F1E7;transition:.15s}
+.all-cell:hover img{border-color:var(--zhu);transform:translateY(-1px)}
+.all-cell figcaption{margin-top:4px;display:flex;gap:4px;align-items:baseline;min-width:0}
+.all-cell figcaption b{font-size:9.5px;font-weight:500;white-space:nowrap}
+.all-cell figcaption small{font-size:9px;color:var(--ink-4);overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap}
+.set-card{border:1px solid var(--line);border-radius:var(--r-md);background:#fff;
+  padding:14px 16px 16px;box-shadow:var(--sh);cursor:pointer;transition:.16s}
+.set-card:hover{border-color:var(--zhu);box-shadow:var(--sh-2);transform:translateY(-1px)}
+.set-head{display:flex;align-items:baseline;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+.set-head b{font-family:"Songti SC",serif;font-size:15px;letter-spacing:1px}
+.set-head span{font-size:10.5px;color:var(--ink-4)}
+.set-head .set-open{margin-left:auto;color:var(--zhu);font-size:11px;letter-spacing:.5px}
+/* 一行至少 6 格：minmax 下限按 6 列算，宽屏自然铺满，窄屏降到 4/3/2。 */
+.set-thumbs{display:grid;gap:8px;
+  grid-template-columns:repeat(auto-fill,minmax(calc((100% - 40px) / 6),1fr))}
+.set-thumb{margin:0;min-width:0}
+.set-thumb img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:6px;
+  border:1px solid var(--line-2);display:block;background:#F5F1E7}
+.set-thumb figcaption{margin-top:4px;font-size:9.5px;color:var(--ink-3);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* 悬浮窗：看整组大图，单张下载 / 整组 ZIP */
+body.lb-open{overflow:hidden}
+.lightbox{position:fixed;inset:0;z-index:90;display:none;
+  background:rgba(27,25,23,.55);backdrop-filter:blur(3px);
+  align-items:center;justify-content:center;padding:24px}
+.lightbox.on{display:flex}
+.lb-panel{width:min(1180px,100%);max-height:calc(100vh - 48px);display:flex;flex-direction:column;
+  background:var(--card);border-radius:var(--r-lg);box-shadow:0 24px 70px rgba(0,0,0,.32);
+  overflow:hidden}
+.lb-head{display:flex;align-items:center;gap:14px;padding:14px 18px;
+  border-bottom:1px solid var(--line-2);flex:0 0 auto}
+.lb-head b{font-family:"Songti SC",serif;font-size:16px;letter-spacing:1px;display:block}
+.lb-head span{font-size:10.5px;color:var(--ink-4)}
+.lb-act{margin-left:auto;display:flex;align-items:center;gap:8px}
+.lb-x{width:30px;height:30px;border:1px solid var(--line);border-radius:50%;background:#fff;
+  font-size:17px;line-height:1;color:var(--ink-3);cursor:pointer}
+.lb-x:hover{border-color:var(--zhu);color:var(--zhu)}
+.lb-grid{overflow:auto;padding:16px 18px 20px;
+  display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(210px,1fr))}
+.lb-cell{margin:0;min-width:0}
+.lb-img{display:block;position:relative;border-radius:8px;overflow:hidden;
+  border:1px solid var(--line-2);background:#F5F1E7}
+.lb-img img{width:100%;display:block;aspect-ratio:1;object-fit:cover}
+.lb-img .stamp{position:absolute;right:6px;top:6px;font-size:9px;padding:2px 6px;
+  border-radius:999px;background:rgba(255,255,255,.92);letter-spacing:.5px}
+.lb-cell figcaption{margin-top:6px;display:flex;align-items:center;gap:6px;min-width:0}
+.lb-cell figcaption b{font-size:11px;font-weight:600;white-space:nowrap}
+.lb-cell figcaption small{font-size:9px;color:var(--ink-4);flex:1 1 auto;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lb-dl{flex:0 0 auto;text-decoration:none;border:1px solid var(--line);border-radius:5px;
+  padding:2px 7px;font-size:10px;color:var(--ink-2);background:#fff}
+.lb-dl:hover{border-color:var(--zhu);color:var(--zhu)}
+.lb-img{border:none;padding:0;background:none;cursor:zoom-in;width:100%;text-align:left}
+
+/* 单张放大层：压在组悬浮窗之上 */
+.zoomview{position:fixed;inset:0;z-index:100;display:none;
+  background:rgba(18,16,14,.72);backdrop-filter:blur(4px);
+  align-items:center;justify-content:center;padding:20px}
+.zoomview.on{display:flex}
+.zv-panel{width:min(1080px,100%);max-height:calc(100vh - 40px);display:flex;flex-direction:column;
+  background:var(--card);border-radius:var(--r-lg);overflow:hidden;
+  box-shadow:0 28px 80px rgba(0,0,0,.40)}
+.zv-head{display:flex;align-items:center;gap:14px;padding:12px 16px;flex:0 0 auto;
+  border-bottom:1px solid var(--line-2)}
+.zv-head b{display:block;font-family:"Songti SC",serif;font-size:15px;letter-spacing:1px}
+.zv-head span{font-size:10.5px;color:var(--ink-4)}
+.zv-act{margin-left:auto;display:flex;align-items:center;gap:6px}
+.zv-act .tbtn:disabled{opacity:.38;cursor:default}
+.zv-dl{text-decoration:none;background:var(--zhu);color:#fff;border-color:var(--zhu)}
+.zv-dl:hover{background:var(--zhu-2);border-color:var(--zhu-2)}
+.zv-body{flex:1 1 auto;min-height:0;display:flex;align-items:center;justify-content:center;
+  padding:14px;background:#F5F1E7}
+.zv-body img{max-width:100%;max-height:calc(100vh - 160px);object-fit:contain;
+  border-radius:6px;box-shadow:0 8px 28px rgba(27,25,23,.16)}
+
 /* ---------- 素材库首屏 ---------- */
 .lib-page{max-width:1400px;margin:0 auto;padding:26px 22px 60px}
 .lib-hero{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;
@@ -909,6 +1026,13 @@ svg.wire circle{fill:var(--zhu)}
   .motif-grid,.order-grid,.ab-grid{grid-template-columns:1fr 1fr}
   .batch-wrap{grid-template-columns:minmax(0,1fr)}
   .shelf-wrap{grid-template-columns:1fr;gap:20px}
+  /* 平板：一组降到 4 列，仍保持「方块包裹」的观感。 */
+  .set-thumbs{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .all-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .stack-grid{grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}
+  .lightbox{padding:10px}
+  .lb-panel{max-height:calc(100vh - 20px);border-radius:12px}
+  .lb-grid{grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px;padding:12px}
   .rail.right{padding-bottom:96px}
   .cta{position:fixed;left:0;right:0;bottom:0;z-index:35;margin:0;border-radius:14px 14px 0 0;
     border-left:none;border-right:none;border-bottom:none;padding:9px 14px calc(9px + env(safe-area-inset-bottom));
@@ -926,6 +1050,17 @@ svg.wire circle{fill:var(--zhu)}
 @media(max-width:520px){
   .cats,.slots,.narr{grid-template-columns:1fr 1fr}
   .motif-grid,.order-grid,.ab-grid{grid-template-columns:1fr}
+  /* 手机：3 列，保证一行能扫到多张，又不至于小到看不清。 */
+  .set-thumbs{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .all-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .stack-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .stack-card{padding:9px}
+  .set-card{padding:12px}
+  .lb-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .zoomview{padding:8px}
+  .zv-panel{max-height:calc(100vh - 16px);border-radius:12px}
+  .zv-act{gap:4px}
+  .zv-act .tbtn{padding:4px 7px;font-size:10.5px}
   .subject .ph{width:52px;height:52px;flex-basis:52px}
   .pill{display:none}
   .g-head{padding:10px}

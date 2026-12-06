@@ -19,12 +19,8 @@
     <a href="#" data-view="library">素材库</a>
     <a href="#" data-view="work">工作台</a>
     <a href="#" data-view="gallery">图集</a>
-    <a href="#" data-view="batch">批量</a>
-    <a href="#" data-view="atlas">图鉴</a>
     <a href="#" data-view="motifs">母题库</a>
-    <a href="#" data-view="orders">来样单</a>
     <a href="#" data-view="history">三百年</a>
-    <a href="#" data-view="shelf" class="nav-extra">货架</a>
   </nav>
   <div class="top-right">
     <span class="pill"><span class="dot" id="dot"></span><span id="provPill">离线演示</span></span>
@@ -261,63 +257,58 @@
   <div class="page">
     <header class="page-head">
       <div>
-        <p class="kicker">OUTPUT SET</p>
-        <h1>成套样张</h1>
-        <p class="sub">按电商构图排序，每张带合规章与真实尺寸。单张可重出，不重跑整套。</p>
+        <p class="kicker">GALLERY · 出图记录</p>
+        <h1>图集</h1>
+        <p class="sub">每发一次样就是一组。点任意一组看大图，支持单张下载与整组打包。</p>
       </div>
       <div class="page-act">
-        <button class="tbtn" id="btnShelf" onclick="document.querySelector('[data-view=shelf]').click()">货架模拟</button>
-        <button class="tbtn" id="btnExport3">整包导出</button>
-        <button class="tbtn" onclick="document.querySelector('[data-view=work]').click()">回递样台</button>
+        <div class="seg" id="galleryMode" role="group" aria-label="图集视图">
+          <button data-mode="sets" class="on">图集</button>
+          <button data-mode="all">展开</button>
+        </div>
+        <button class="tbtn" onclick="document.querySelector('[data-view=work]').click()">回工作台</button>
       </div>
     </header>
-    <!-- 图集页按来样单分组，展示所有历史成品，不只最近一单 -->
-    <div class="hist" id="galleryHistory"></div>
-    <div class="gallery big" id="galleryPage"></div>
-    <div class="empty" id="galleryPageEmpty"><div><span class="big serif">尚 无 样 张</span>先回递样台发一次样</div></div>
+    <!-- 每次发样为一组；组内缩略图一行至少 6 个 -->
+    <div class="set-grid" id="gallerySets"></div>
   </div>
 </section>
 
-<!-- ============ 货架 / A-B ============ -->
-<section class="view" id="view-shelf">
-  <div class="page">
-    <header class="page-head">
-      <div><p class="kicker">SHELF TEST</p><h1>货架模拟</h1>
-        <p class="sub">把成品放回 200×200 的搜索结果位，检查小图还能不能看清卖点。</p></div>
-      <button class="tbtn" onclick="document.querySelector('[data-view=gallery]').click()">回图集</button>
-    </header>
-    <div class="shelf-wrap">
-      <div class="phone">
-        <div class="phone-bar"><span>9:41</span><span>搜索「白瓷杯」</span></div>
-        <div class="shelf-row"><img id="shelfHero" alt="货架主图"><div><b>来样 LAIYANG</b><small>¥ 168 起 · 广州发货</small><p>高温白瓷 · 手工描金 · 礼盒装</p></div></div>
-        <div class="shelf-grid" id="shelfGrid"></div>
+<!-- ============ 图集：单组悬浮窗 ============ -->
+<div class="lightbox" id="setLightbox" aria-hidden="true">
+  <div class="lb-panel">
+    <header class="lb-head">
+      <div>
+        <b id="lbTitle">—</b>
+        <span id="lbMeta">—</span>
       </div>
-      <div class="ab">
-        <h2>同一商品，四种卖法</h2>
-        <p class="sub">外销复古 / 国潮礼赠 / 日常餐桌 / 工艺溯源。选两套并排，比较人群与语气。</p>
-        <div class="ab-grid" id="abGrid"></div>
+      <div class="lb-act">
+        <button class="tbtn" id="lbZip">整组下载 ZIP</button>
+        <button class="lb-x" id="lbClose" aria-label="关闭">×</button>
       </div>
-    </div>
-  </div>
-</section>
-
-<!-- ============ 预设图鉴 ============ -->
-<section class="view" id="view-atlas">
-  <div class="page">
-    <header class="page-head">
-      <div><p class="kicker">PRESET ATLAS</p><h1>预设图鉴</h1>
-        <p class="sub">把 288 张预设摊开看：每个品类的机位、光位、构图白模，加上背景与纹样。点任意一张，直接套进工作台。</p></div>
-      <button class="tbtn" id="btnAtlasWork">去工作台</button>
     </header>
-
-    <div class="atlas-bar">
-      <div class="atlas-tabs" id="atlasTabs"></div>
-      <div class="atlas-cats" id="atlasCats"></div>
-      <div class="atlas-count" id="atlasCount"></div>
-    </div>
-    <div class="atlas-grid" id="atlasGrid"></div>
+    <div class="lb-grid" id="lbGrid"></div>
   </div>
-</section>
+</div>
+
+<!-- ============ 图集：单张放大 ============ -->
+<div class="zoomview" id="imgZoom" aria-hidden="true">
+  <div class="zv-panel">
+    <header class="zv-head">
+      <div>
+        <b id="zvTitle">—</b>
+        <span id="zvMeta">—</span>
+      </div>
+      <div class="zv-act">
+        <button class="tbtn" id="zvPrev">上一张</button>
+        <button class="tbtn" id="zvNext">下一张</button>
+        <a class="tbtn zv-dl" id="zvDl" download>下载这张</a>
+        <button class="lb-x" id="zvClose" aria-label="关闭">×</button>
+      </div>
+    </header>
+    <div class="zv-body"><img id="zvImg" alt=""></div>
+  </div>
+</div>
 
 <!-- ============ 母题库 ============ -->
 <section class="view" id="view-motifs">
@@ -340,65 +331,6 @@
         <p>母题只作为背景层纹理与叙事语气出现，不覆盖、不改写商品本体纹样。涉及「文物同款」「1:1 复刻」的表述会被诚信校验拦截。这是对匠人的尊重，也是对买主的诚实。</p>
       </div>
     </section>
-  </div>
-</section>
-
-<!-- ============ 批量出样 ============ -->
-<section class="view" id="view-batch">
-  <div class="page">
-    <header class="page-head">
-      <div><p class="kicker">BATCH ORDER</p><h1>批量出样</h1>
-        <p class="sub">用工作台当前这套模板（品类 / 主体 / 构图 / 机位 / 光位 / 背景 / 纹样 / 卖点），一次跑多个 SKU。每个 SKU 独立成一单，可单独重出与导出。</p></div>
-      <button class="tbtn" id="btnBatchGoWork">回工作台调模板</button>
-    </header>
-
-    <div class="batch-wrap">
-      <section class="batch-main">
-        <div class="batch-head">
-          <b>SKU 列表</b>
-          <span id="batchCount">0 / 10</span>
-          <button class="mini" id="btnBatchFill">填示例</button>
-          <button class="mini" id="btnBatchSplit">每类各一</button>
-          <button class="mini" id="btnBatchClear">清空</button>
-        </div>
-        <p class="hint" style="margin:0 14px 4px">每行可单独选品类与主体；不选则沿用右侧当前模板。只覆盖主体与品类，构图 / 机位 / 光位 / 卖点仍走同一套模板。</p>
-        <div class="batch-rows" id="batchRows"></div>
-      </section>
-
-      <aside class="batch-side">
-        <div class="batch-card">
-          <div class="batch-card-h"><b>当前模板</b><span id="batchRoute">—</span></div>
-          <div class="batch-kv"><span>品类</span><b id="batchCat">—</b></div>
-          <div class="batch-kv"><span>主体</span><b id="batchSubject">—</b></div>
-          <div class="batch-kv"><span>构图</span><b id="batchSlots">—</b></div>
-          <div class="batch-kv"><span>机位 / 光位</span><b id="batchCamLight">—</b></div>
-          <div class="batch-kv"><span>背景 / 纹样</span><b id="batchBgMotif">—</b></div>
-          <div class="batch-kv"><span>卖点</span><b id="batchPoints">—</b></div>
-        </div>
-
-        <div class="batch-card">
-          <div class="batch-card-h"><b>进度</b><span id="batchState">待开始</span></div>
-          <div class="job-bar"><i id="batchBar"></i></div>
-          <div class="job-sub"><span id="batchStep">填好 SKU 后点开始</span><b id="batchDone">0 / 0</b></div>
-          <button class="primary" id="btnBatchRun"><span class="spin"></span><span>开始批量出样</span></button>
-          <div class="status" id="batchStatus">就绪</div>
-        </div>
-      </aside>
-    </div>
-
-    <div class="batch-result" id="batchResult"></div>
-  </div>
-</section>
-
-<!-- ============ 来样单 ============ -->
-<section class="view" id="view-orders">
-  <div class="page">
-    <header class="page-head">
-      <div><p class="kicker">ORDER ARCHIVE</p><h1>我的来样单</h1>
-        <p class="sub">同一主体换叙事可一键重出；槽位、卖点、机位、光位都存下来了。</p></div>
-      <button class="tbtn" onclick="document.querySelector('[data-view=work]').click()">新建来样单</button>
-    </header>
-    <div class="order-grid" id="orderList"></div>
   </div>
 </section>
 

@@ -50,13 +50,7 @@ const S = {
   rails: { left: 330, right: 300 },
   // 用户自己上传的参考图：不进左侧面板，只在画布上作为节点存在。
   extraRefs: [],
-  batch: Array(10).fill(''),
-  batchOver: {},
-  batchJob: null,
-  batchResult: null,
-  batchBusy: false,
   busy: false,
-  shelf: false,
   nodes: [],
   folded: new Set(),
   pickKind: '',
@@ -99,7 +93,6 @@ async function boot() {
   S.slots = new Set(S.state.default_slots || []);
   S.provider = S.state.default_provider || 'mock';
   loadRailWidths();
-  loadBatch();
   applyRailWidths();
   renderCats();
   // 刷新后先恢复上次的品类与选择；没有缓存才用默认品类。
@@ -135,8 +128,8 @@ async function loadOrders() {
   try {
     const r = await api('/api/orders');
     S.orders = r.items || [];
-    renderOrders();
-  if (S.order) renderHistory(S.order);
+    // 图集是历史单的唯一入口；这里刷新组卡片即可。
+    renderSets();
   } catch (_) {}
 }
 
@@ -1225,8 +1218,6 @@ function renderGallery(r) {
   const items = r.items || [];
   if (!items.length) {
     $('#gallery').innerHTML = '<div class="empty"><div><span class="big">空 白</span>这套来样单没有产出图</div></div>';
-    $('#galleryPage').innerHTML = '';
-    $('#galleryPageEmpty').style.display = '';
     return;
   }
   const html = items.map((it, i) => {
@@ -1254,45 +1245,178 @@ function renderGallery(r) {
     </article>`;
   }).join('');
   $('#gallery').innerHTML = html;
-  $('#galleryPage').innerHTML = html;
-  $('#galleryPageEmpty').style.display = 'none';
   $('#galleryMeta').textContent = `${items.length} 张 · ${r.sku || ''} · ${r.narrative_label || ''}`;
-  renderHistory(r);
+  renderSets(r);
   $$('[data-regen]').forEach(b => b.onclick = () => regenerate(b.dataset.regen, b));
-  renderShelf(items);
 }
 
-// 图集页：按来样单分组，把历史成品全部铺出来；最近一单排最前。
-function renderHistory(current) {
-  const box = $('#galleryHistory');
-  if (!box) return;
+/* ---------------- 图集：每次发样一组 ---------------- */
+// 两种看法：
+//   图集 —— 一次发样 = 一个正方形卡片，卡片里堆叠几张缩略图，点开看整组；
+//   展开 —— 所有成品平铺，点任意一张先放大，放大层里再下载。
+// 图集模式下点组卡片 → 组悬浮窗；组悬浮窗里点图 → 单张放大层。
+let lbOrderId = '';
+let galleryMode = 'sets';
+let zoomItems = [];
+let zoomIndex = 0;
+
+function gallerySets() {
   const list = (S.orders || []).slice();
-  if (current?.id && !list.some(o => o.id === current.id)) list.unshift(current);
-  const withItems = list.filter(o => (o.items || []).length);
-  if (!withItems.length) {
+  // 当前这单可能还没进 /api/orders 列表，先补进来，避免刚出完图看不到。
+  if (S.order?.id && !list.some(o => o.id === S.order.id)) list.unshift(S.order);
+  return list.filter(o => (o.items || []).length);
+}
+
+function renderSets(current) {
+  const box = $('#gallerySets');
+  if (!box) return;
+  const sets = gallerySets();
+  if (!sets.length) {
     // 空状态要告诉用户下一步做什么，不要留一块白。
     box.innerHTML = `<div class="hist-empty">
-      <b>还没有成套样张</b>
-      <span>回工作台选好主体与构图，点「发样」；出过的每一单都会按来样单分组留在这里。</span>
+      <b>还没有出过图</b>
+      <span>回工作台选好主体与构图，点「发样」；每发一次样，这里就多一组方块。</span>
       <button class="tbtn" data-gowork>去工作台</button>
     </div>`;
     box.querySelector('[data-gowork]').onclick = () => setView('work');
     return;
   }
-  box.innerHTML = withItems.map(o => `
-    <section class="hist-group">
-      <div class="hist-head">
-        <b>${esc(o.sku || '未命名')}</b>
-        <span>${esc(o.time || '')} · ${esc(o.narrative_label || o.narrative || '')} · ${(o.items || []).length} 张</span>
-        <button class="mini" data-open="${esc(o.id)}">载入这一单</button>
-      </div>
-      <div class="hist-grid">
-        ${(o.items || []).map(it => `<a class="hist-cell" href="${it.url}" target="_blank" rel="noopener">
-          <img src="${it.url}" alt="${esc(it.label)}" loading="lazy">
-          <span>${esc(it.label)}</span></a>`).join('')}
-      </div>
-    </section>`).join('');
-  $$('#galleryHistory [data-open]').forEach(b => b.onclick = () => openOrder(b.dataset.open));
+  box.classList.toggle('mode-sets', galleryMode === 'sets');
+  box.classList.toggle('mode-all', galleryMode === 'all');
+
+  if (galleryMode === 'all') {
+    // 展开：全部成品平铺，点一张先放大，不直接下载。
+    const flat = [];
+    sets.forEach(o => (o.items || []).forEach(it => flat.push({ ...it, _order: o })));
+    box.innerHTML = `<div class="all-grid">
+      ${flat.map((it, i) => `<figure class="all-cell" data-flat="${i}">
+        <img src="${it.url}" alt="${esc(it.label)}" loading="lazy">
+        <figcaption><b>${esc(it.label)}</b><small>${esc(it._order.sku || '')}</small></figcaption>
+      </figure>`).join('')}
+    </div>`;
+    $$('#gallerySets .all-cell').forEach(el => {
+      el.onclick = () => openZoom(flat, Number(el.dataset.flat));
+    });
+    return;
+  }
+
+  // 图集：正方形卡片 + 堆叠缩略图。
+  box.innerHTML = `<div class="stack-grid">
+    ${sets.map((o, si) => {
+      const items = o.items || [];
+      // 卡片里最多露 3 张做堆叠，其余只报数量，避免小方块塞满。
+      const show = items.slice(0, 3);
+      return `<button class="stack-card" data-set="${esc(o.id)}" title="查看这一组">
+        <span class="sc-stack">
+          ${show.map((it, i) => `<img class="sc-img sc-i${i}" src="${it.url}"
+              alt="${esc(it.label)}" loading="lazy">`).join('')}
+          ${items.length > 1 ? `<span class="sc-count">${items.length}</span>` : ''}
+        </span>
+        <span class="sc-meta">
+          <b>${esc(o.sku || '未命名')}</b>
+          <small>${esc((o.time || '').slice(0, 10))} · ${items.length} 张</small>
+        </span>
+      </button>`;
+    }).join('')}
+  </div>`;
+  $$('#gallerySets .stack-card').forEach(el => {
+    el.onclick = () => openSet(el.dataset.set);
+  });
+}
+
+function openSet(id) {
+  const o = gallerySets().find(x => x.id === id);
+  if (!o) return;
+  lbOrderId = id;
+  const items = o.items || [];
+  $('#lbTitle').textContent = o.sku || '未命名';
+  $('#lbMeta').textContent = `${items.length} 张 · ${o.time || ''} · ${o.narrative_label || o.narrative || ''}`;
+  $('#lbGrid').innerHTML = items.map((it, i) => {
+    const v = it.verify || {};
+    const ok = v.verdict === '可上架';
+    return `<figure class="lb-cell">
+      <button class="lb-img" data-zoom="${i}" title="点击放大">
+        <img src="${it.url}" alt="${esc(it.label)}">
+        <span class="stamp ${ok ? 'ok' : 'warn'}">${ok ? '可上架' : '需复核'}</span>
+      </button>
+      <figcaption>
+        <b>${esc(it.label)}</b>
+        <small>${esc(it.name || '')}</small>
+      </figcaption>
+    </figure>`;
+  }).join('');
+  // 组内点图 → 单张放大（放大层里才有下载按钮）。
+  $$('#lbGrid [data-zoom]').forEach(b => {
+    b.onclick = () => openZoom(items, Number(b.dataset.zoom));
+  });
+  const lb = $('#setLightbox');
+  lb.classList.add('on');
+  lb.setAttribute('aria-hidden', 'false');
+  document.body.classList.add('lb-open');
+}
+
+/* ---------------- 单张放大 ---------------- */
+function openZoom(items, index) {
+  if (!items.length) return;
+  zoomItems = items;
+  zoomIndex = Math.max(0, Math.min(index, items.length - 1));
+  paintZoom();
+  const zv = $('#imgZoom');
+  zv.classList.add('on');
+  zv.setAttribute('aria-hidden', 'false');
+  document.body.classList.add('lb-open');
+}
+
+function paintZoom() {
+  const it = zoomItems[zoomIndex];
+  if (!it) return;
+  $('#zvImg').src = it.url;
+  $('#zvImg').alt = it.label || '';
+  $('#zvTitle').textContent = it.label || '—';
+  const bits = [it.name || '', `${zoomIndex + 1} / ${zoomItems.length}`];
+  const v = it.verify || {};
+  if (v.verdict) bits.unshift(v.verdict);
+  $('#zvMeta').textContent = bits.filter(Boolean).join(' · ');
+  const dl = $('#zvDl');
+  dl.href = it.url;
+  dl.download = it.name || ('image-' + (zoomIndex + 1) + '.jpg');
+  $('#zvPrev').disabled = zoomIndex <= 0;
+  $('#zvNext').disabled = zoomIndex >= zoomItems.length - 1;
+}
+
+function closeZoom() {
+  const zv = $('#imgZoom');
+  zv.classList.remove('on');
+  zv.setAttribute('aria-hidden', 'true');
+  if (!$('#setLightbox')?.classList.contains('on')) document.body.classList.remove('lb-open');
+}
+
+function stepZoom(delta) {
+  const next = zoomIndex + delta;
+  if (next < 0 || next >= zoomItems.length) return;
+  zoomIndex = next;
+  paintZoom();
+}
+
+function closeSet() {
+  const lb = $('#setLightbox');
+  lb.classList.remove('on');
+  lb.setAttribute('aria-hidden', 'true');
+  document.body.classList.remove('lb-open');
+}
+
+async function downloadSetZip() {
+  if (!lbOrderId) return;
+  try {
+    const r = await api('/api/export', { id: lbOrderId }, 'POST');
+    const a = document.createElement('a');
+    a.href = r.url;
+    a.download = r.name;
+    a.click();
+    toast('已打包 ' + r.name);
+  } catch (e) {
+    toast('打包失败：' + e.message, 'err');
+  }
 }
 
 async function regenerate(slot, btn) {
@@ -1329,48 +1453,7 @@ async function exportZip() {
   }
 }
 
-/* ---------------- 货架 ---------------- */
-function renderShelf(items) {
-  const pick = items.find(i => i.slot === 'hero') || items[0];
-  if (!pick) return;
-  $('#shelfHero').src = pick.url;
-  $('#shelfGrid').innerHTML = items.slice(0, 4).map(it =>
-    `<div class="shelf-cell"><img src="${it.url}" alt="${esc(it.label)}"><span>${esc(it.label)}</span></div>`).join('');
-  const nars = (S.state?.narratives || []).filter(n => n.key !== 'standard');
-  $('#abGrid').innerHTML = nars.map((n, i) => {
-    const it = items[i % items.length];
-    return `<div class="ab-card">
-      <img src="${it.url}" alt="${esc(n.label)}">
-      <b>${esc(n.label)}</b>
-      <small>${esc(n.audience)}</small>
-      <button class="mini" data-ab="${esc(n.key)}">用这套重出</button>
-    </div>`;
-  }).join('');
-  $$('#abGrid [data-ab]').forEach(b => b.onclick = () => {
-    S.narrative = b.dataset.ab;
-    renderNarratives();
-    setView('work');
-    toast('已切到「' + (((S.state || {}).narratives || []).find(n => n.key === S.narrative)?.label || '') + '」，点发样重出');
-  });
-}
-
-/* ---------------- 历史 ---------------- */
-function renderOrders() {
-  $('#orderList').innerHTML = S.orders.length ? S.orders.map(o => {
-    const n = (o.items || []).length;
-    return `<button class="order-item" data-id="${esc(o.id)}">
-      <span class="oi-top"><b>${esc(o.sku)}</b><small>${esc(o.time)}</small></span>
-      <span class="oi-sub">${esc(o.narrative_label || o.narrative)} · ${n} 张 · ${esc(o.category)}</span>
-    </button>`;
-  }).join('') : `<div class="hist-empty wide">
-      <b>还没有来样单</b>
-      <span>每发一次样，就会存成一单：主体、卖点、机位、光位、纹样都能原样载入继续改。</span>
-      <button class="tbtn" data-gowork>去工作台发第一单</button>
-    </div>`;
-  $$('#orderList [data-gowork]').forEach(b => b.onclick = () => setView('work'));
-  $$('#orderList .order-item').forEach(b => b.onclick = () => openOrder(b.dataset.id));
-}
-
+/* ---------------- 历史单：从图集里载入继续改 ---------------- */
 function openOrder(id) {
   const o = S.orders.find(x => x.id === id);
   if (!o) return;
@@ -1595,8 +1678,7 @@ function setView(v) {
   // 工作台隐藏时画布宽度为 0，不能排版；切进来后再按真实宽度渲染。
   if (v === 'work') requestAnimationFrame(() => { renderNodes(); drawWires(); });
   if (v === 'library') renderLibrary();
-  if (v === 'batch') renderBatch();
-  if (v === 'atlas') renderAtlas();
+  if (v === 'gallery') renderSets();
   if (v === 'motifs') renderMotifScroll();
   if (v === 'history') renderChronicle();
 }
@@ -1640,7 +1722,6 @@ function bind() {
   on('#btnUndo', undoWork);
   on('#btnExport', exportZip);
   on('#btnExport2', exportZip);
-  on('#btnExport3', exportZip);
   on('#btnSet', openSettings);
   on('#btnSet2', openSettings);
   on('#btnSaveCfg', saveSettings);
@@ -1680,10 +1761,11 @@ function bind() {
     $('#jobPill').classList.remove('on');
   });
   on('#jobOpenGallery', () => {
-    $$('.tabs button').forEach(x => x.classList.toggle('on', x.dataset.tab === 'gallery'));
-    $('#board').style.display = 'none';
-    $('#galleryWrap').classList.add('on');
-    toast('已切到图集，整页图集在顶部「图集」');
+    // 整页图集在顶部导航；这里直接跳过去，和组方块保持一致。
+    setView('gallery');
+    $('#job').classList.remove('on', 'done', 'min');
+    $('#jobPill').classList.remove('on');
+    toast('已跳到图集');
   });
   on('#jobErrCopy', async () => {
     const text = $('#jobErrText').textContent || '';
@@ -1732,40 +1814,30 @@ function bind() {
   on('#btnZoomOut', () => setZoom((S.zoom || 1) - ZOOM_STEP));
   on('#btnZoomReset', () => setZoom(1));
   on('#btnGoWork', () => setView('work'));
-  on('#btnBatchGoWork', () => setView('work'));
-  on('#btnAtlasWork', () => setView('work'));
-  on('#btnBatchRun', runBatch);
-  on('#btnBatchFill', () => {
-    S.batch = Array.from({ length: BATCH_ROWS }, (_, i) =>
-      'LAIYANG-' + String(i + 1).padStart(3, '0'));
-    S.batchOver = {};
-    saveBatch();
-    renderBatch();
+  on('#lbClose', closeSet);
+  on('#lbZip', downloadSetZip);
+  on('#zvClose', closeZoom);
+  on('#zvPrev', () => stepZoom(-1));
+  on('#zvNext', () => stepZoom(1));
+  // 图集 / 展开 切换：只换看法，不改数据。
+  $$('#galleryMode button').forEach(b => b.onclick = () => {
+    galleryMode = b.dataset.mode === 'all' ? 'all' : 'sets';
+    $$('#galleryMode button').forEach(x => x.classList.toggle('on', x === b));
+    renderSets();
   });
-  // 每个品类各来一个 SKU，并自动带上该品类的首个主体。
-  on('#btnBatchSplit', () => {
-    const cats = (S.state || {}).categories || [];
-    const skus = Array(BATCH_ROWS).fill('');
-    const over = {};
-    cats.slice(0, BATCH_ROWS).forEach((c, i) => {
-      skus[i] = 'LAIYANG-' + c.key.toUpperCase() + '-01';
-      const first = (c.subjects || [])[0];
-      over[i] = { category: c.key };
-      if (first) over[i].subject_path = first.rel;
-    });
-    S.batch = skus;
-    S.batchOver = over;
-    saveBatch();
-    renderBatch();
-    toast('已按 5 个品类各填 1 个 SKU');
-  });
-  on('#btnBatchClear', () => {
-    S.batch = Array(BATCH_ROWS).fill('');
-    S.batchOver = {};
-    S.batchResult = null;
-    S.batchJob = null;
-    saveBatch();
-    renderBatch();
+  // 点遮罩关闭；点面板内部不关。
+  $('#setLightbox').onclick = e => { if (e.target.id === 'setLightbox') closeSet(); };
+  $('#imgZoom').onclick = e => { if (e.target.id === 'imgZoom') closeZoom(); };
+  document.addEventListener('keydown', e => {
+    const zoomOn = $('#imgZoom')?.classList.contains('on');
+    if (e.key === 'Escape') {
+      // 先关放大层，再关组悬浮窗，符合「一层一层退」的直觉。
+      if (zoomOn) return closeZoom();
+      if ($('#setLightbox')?.classList.contains('on')) closeSet();
+    }
+    if (!zoomOn) return;
+    if (e.key === 'ArrowLeft') stepZoom(-1);
+    if (e.key === 'ArrowRight') stepZoom(1);
   });
   on('#pickClose', closePicker);
   on('#pickClear', () => {
@@ -1809,8 +1881,15 @@ function bind() {
   $$('.tabs button').forEach(b => b.onclick = () => {
     $$('.tabs button').forEach(x => x.classList.toggle('on', x === b));
     const g = b.dataset.tab === 'gallery';
-    $('#board').style.display = g ? 'none' : '';
-    $('#galleryWrap').classList.toggle('on', g);
+    if (g) {
+      // 工作台里的「图集」页签直接跳整页图集，避免两套图集入口。
+      b.classList.remove('on');
+      $('.tabs button[data-tab="board"]')?.classList.add('on');
+      setView('gallery');
+      return;
+    }
+    $('#board').style.display = '';
+    $('#galleryWrap').classList.remove('on');
   });
   on('#btnPickSubject', () => openPicker('subject'));
   initBoardZoom();
@@ -2248,295 +2327,9 @@ function restoreLastOrder() {
   if (!last || !(last.items || []).length) return;
   S.order = last;
   renderGallery(last);
-  renderShelf(last.items || []);
   $('#status').textContent = '已恢复上次成果 · ' + (last.items || []).length + ' 张';
 }
 
-/* ---------------- 批量出样 ---------------- */
-// 一次跑多个 SKU，共用工作台当前这套模板。
-// 每个 SKU 后端独立成一单，所以重出、导出、图集历史都能沿用。
-const BATCH_KEY = ['laiyang', 'batch', 'v1'].join('.');
-const BATCH_ROWS = 10;
-
-function batchSkus() {
-  if (!Array.isArray(S.batch)) S.batch = Array(BATCH_ROWS).fill('');
-  return S.batch;
-}
-
-// 逐 SKU 覆盖：下标与 SKU 行一一对应，只允许覆盖品类与主体。
-function batchOverrides() {
-  if (!S.batchOver || typeof S.batchOver !== 'object') S.batchOver = {};
-  return S.batchOver;
-}
-
-function saveBatch() {
-  try {
-    localStorage.setItem(BATCH_KEY, JSON.stringify({
-      skus: batchSkus(),
-      overrides: batchOverrides(),
-      result: S.batchResult || null,
-    }));
-  } catch (_) {}
-}
-
-function loadBatch() {
-  try {
-    const v = JSON.parse(localStorage.getItem(BATCH_KEY) || 'null');
-    if (v && Array.isArray(v.skus)) S.batch = v.skus.slice(0, BATCH_ROWS);
-    if (v && v.overrides && typeof v.overrides === 'object') S.batchOver = v.overrides;
-    if (v && v.result) S.batchResult = v.result;
-  } catch (_) {}
-}
-
-function renderBatch() {
-  const rows = batchSkus();
-  const used = rows.filter(x => x && x.trim()).length;
-  const countEl = $('#batchCount');
-  if (countEl) countEl.textContent = used + ' / ' + rows.length;
-
-  const box = $('#batchRows');
-  if (box) {
-    const cats = (S.state || {}).categories || [];
-    box.innerHTML = rows.map((v, i) => {
-      const ov = batchOverrides()[i] || {};
-      const ovCat = ov.category || '';
-      const catObj = cats.find(c => c.key === ovCat);
-      const subjOpts = catObj ? (catObj.subjects || []) : [];
-      return `
-      <div class="batch-row">
-        <span class="no">${String(i + 1).padStart(2, '0')}</span>
-        <input data-i="${i}" value="${esc(v || '')}" maxlength="40"
-               placeholder="${i === 0 ? '例如 LAIYANG-001' : '留空则不生成'}">
-        <select class="cat-sel ${ovCat ? 'over' : ''}" data-cat="${i}"
-                title="这一行单独用哪个品类（不选则用当前模板）">
-          <option value="">沿用模板</option>
-          ${cats.map(c => `<option value="${esc(c.key)}" ${c.key === ovCat ? 'selected' : ''}>${esc(c.label)}</option>`).join('')}
-        </select>
-        <select class="subj-sel ${ov.subject_path ? 'over' : ''}" data-subj="${i}"
-                title="这一行单独用哪个主体（需先选品类）" ${catObj ? '' : 'disabled'}>
-          <option value="">${catObj ? '品类首个主体' : '先选品类'}</option>
-          ${subjOpts.map(s => `<option value="${esc(s.rel)}" ${s.rel === ov.subject_path ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}
-        </select>
-        <button class="rm" data-rm="${i}" title="清空这一行">×</button>
-      </div>`;
-    }).join('');
-    $$('#batchRows input').forEach(inp => {
-      inp.oninput = e => {
-        rows[Number(e.target.dataset.i)] = e.target.value;
-        $('#batchCount').textContent = rows.filter(x => x && x.trim()).length + ' / ' + rows.length;
-        saveBatch();
-      };
-    });
-    $$('#batchRows .cat-sel').forEach(sel => {
-      sel.onchange = e => {
-        const i = Number(e.target.dataset.cat);
-        const ov = batchOverrides();
-        if (e.target.value) ov[i] = { category: e.target.value };
-        else delete ov[i];
-        saveBatch();
-        renderBatch();
-      };
-    });
-    $$('#batchRows .subj-sel').forEach(sel => {
-      sel.onchange = e => {
-        const i = Number(e.target.dataset.subj);
-        const ov = batchOverrides();
-        ov[i] = Object.assign({}, ov[i] || {}, { subject_path: e.target.value || '' });
-        if (!e.target.value) delete ov[i].subject_path;
-        if (!Object.keys(ov[i]).length) delete ov[i];
-        saveBatch();
-        renderBatch();
-      };
-    });
-    $$('#batchRows .rm').forEach(b => {
-      b.onclick = () => {
-        rows[Number(b.dataset.rm)] = '';
-        delete batchOverrides()[Number(b.dataset.rm)];
-        saveBatch();
-        renderBatch();
-      };
-    });
-  }
-  renderBatchTemplate();
-  renderBatchResult();
-  renderBatchProgress();
-}
-
-// 模板摘要：让用户清楚这一批用的是哪套槽位，避免「批量跑错模板」。
-function renderBatchTemplate() {
-  const cat = curCat() || {};
-  const L = lib();
-  const set = (id, v) => { const el = $(id); if (el) el.textContent = v || '—'; };
-  set('#batchCat', cat.label);
-  set('#batchSubject', curSubject()?.label);
-  set('#batchSlots', S.slots.size ? S.slots.size + ' 张' : '未选');
-  set('#batchCamLight', (findIn(L.cameras, S.camera).label || '—') + ' / ' +
-    (findIn(L.lights, S.light).label || '—'));
-  set('#batchBgMotif', (findIn(L.backgrounds, S.bg).label || '无背景') + ' / ' + (S.motif || '不叠'));
-  set('#batchPoints', S.sp.size ? [...S.sp].join('、') : '未选');
-  set('#batchRoute', S.subject ? '有图 · 图生图' : '无图 · 文生图');
-  const run = $('#btnBatchRun');
-  if (run) run.disabled = !!S.batchBusy;
-}
-
-function renderBatchProgress() {
-  const job = S.batchJob || {};
-  const pct = job.total ? Math.round((job.done / job.total) * 100) : 0;
-  const bar = $('#batchBar');
-  if (bar) bar.style.width = pct + '%';
-  const st = $('#batchState');
-  if (st) {
-    st.textContent = S.batchBusy ? '进行中'
-      : job.state === 'done' ? '完成'
-        : job.state === 'error' ? '失败' : '待开始';
-  }
-  const step = $('#batchStep');
-  if (step) step.textContent = job.label || '填好 SKU 后点开始';
-  const done = $('#batchDone');
-  if (done) done.textContent = (job.done || 0) + ' / ' + (job.total || 0);
-}
-
-function renderBatchResult() {
-  const box = $('#batchResult');
-  if (!box) return;
-  const r = S.batchResult;
-  if (!r) { box.innerHTML = ''; return; }
-  const orders = r.orders || [];
-  const failed = r.failed || [];
-  box.innerHTML = orders.map(o => `
-    <section class="batch-group">
-      <div class="batch-group-h">
-        <b>${esc(o.sku || '未命名')}</b>
-        <span>${(o.items || []).length} 张${(o.errors || []).length ? ' · ' + o.errors.length + ' 张失败' : ''}</span>
-        <button class="mini" data-open-order="${esc(o.id)}">载入这一单</button>
-        <button class="mini" data-export-order="${esc(o.id)}">导出 ZIP</button>
-      </div>
-      <div class="hist-grid">
-        ${(o.items || []).map(it => `<a class="hist-cell" href="${it.url}" target="_blank" rel="noopener">
-          <img src="${it.url}" alt="${esc(it.label)}" loading="lazy">
-          <span>${esc(it.label)}</span></a>`).join('')}
-      </div>
-    </section>`).join('') + (failed.length ? `
-    <section class="batch-group">
-      <div class="batch-group-h"><b>失败项</b><span>${failed.length} 个 SKU</span></div>
-      ${failed.map(f => `<div class="batch-fail-row"><b>${esc(f.sku || '—')}</b>
-        <span class="batch-fail">${esc(f.error || '未知错误')}</span></div>`).join('')}
-    </section>` : '');
-
-  $$('#batchResult [data-open-order]').forEach(b => {
-    b.onclick = () => openOrder(b.dataset.openOrder);
-  });
-  $$('#batchResult [data-export-order]').forEach(b => {
-    b.onclick = () => exportOrder(b.dataset.exportOrder);
-  });
-}
-
-async function exportOrder(id) {
-  try {
-    const r = await api('/api/export', { id }, 'POST');
-    if (r.url) window.open(r.url, '_blank');
-    toast('已导出 ' + (r.name || '压缩包'));
-  } catch (e) {
-    toast('导出失败：' + e.message, 'err');
-  }
-}
-
-async function runBatch() {
-  if (S.batchBusy) return;
-  // 按行收集：保留行号，才能把 overrides 对上；空行跳过。
-  if (!S.slots.size) return toast('请至少选一个构图', 'err');
-  const over = batchOverrides();
-  const rows = [];
-  batchSkus().forEach((v, i) => {
-    const sku = (v || '').trim();
-    if (!sku) return;
-    const ov = over[i] || {};
-    rows.push({ sku, ov, i });
-  });
-  if (!rows.length) return toast('至少填一个 SKU', 'err');
-  // 主体可以来自模板，也可以来自某一行的覆盖；两者都没有才拦。
-  const anySubject = !!S.subject || rows.some(r => r.ov.subject_path);
-  if (!anySubject) return toast('请先在工作台选好商品主体，或给每行指定主体', 'err');
-
-  S.batchBusy = true;
-  S.batchResult = null;
-  S.batchJob = { state: 'running', done: 0, total: rows.length * S.slots.size, label: '准备中' };
-  $('#btnBatchRun').disabled = true;
-  $('#batchStatus').className = 'status';
-  $('#batchStatus').textContent = '已提交 ' + rows.length + ' 个 SKU';
-  renderBatchProgress();
-  saveBatch();
-
-  try {
-    const { id } = await api('/api/batch', {
-      // 逐 SKU 覆盖：只有选了品类 / 主体的行才带 overrides。
-      items: rows.map(r => (Object.keys(r.ov).length
-        ? { sku: r.sku, overrides: r.ov } : { sku: r.sku })),
-      category: S.cat,
-      subject_path: S.subject,
-      slots: [...S.slots],
-      selling_points: [...S.sp],
-      light: S.light,
-      camera: S.camera,
-      ratio: S.ratio,
-      narrative: S.narrative,
-      motif_name: S.motif,
-      motif_path: S.motifPath || '',
-      user_prompt: S.userPrompt,
-      provider: S.provider,
-      bg: S.bg,
-      slot_refs: S.slotRefs,
-      camera_refs: S.cameraRefs,
-      light_refs: S.lightRefs,
-      bg_refs: S.bgRefs,
-      motif_refs: S.motifRefs,
-    }, 'POST');
-    S.batchJobId = id;
-    await pollBatch(id);
-  } catch (e) {
-    $('#batchStatus').className = 'status err';
-    $('#batchStatus').textContent = '提交失败：' + e.message;
-    S.batchBusy = false;
-    $('#btnBatchRun').disabled = false;
-    renderBatchProgress();
-  }
-}
-
-async function pollBatch(id) {
-  while (S.batchJobId === id) {
-    let job;
-    try {
-      job = await api('/api/jobs/' + id);
-    } catch (e) {
-      $('#batchStatus').className = 'status err';
-      $('#batchStatus').textContent = '进度查询失败：' + e.message;
-      break;
-    }
-    S.batchJob = job;
-    renderBatchProgress();
-    $('#batchStatus').textContent = job.state === 'running'
-      ? (job.label || '生成中') + ' · ' + job.done + '/' + job.total
-      : job.state === 'done'
-        ? '完成 · ' + ((job.result?.orders || []).reduce((n, o) => n + (o.items || []).length, 0)) + ' 张'
-        : '失败：' + (job.error || '');
-
-    if (job.state === 'done' || job.state === 'error') {
-      S.batchResult = job.result || { orders: [], failed: [] };
-      S.batchBusy = false;
-      S.batchJobId = '';
-      $('#btnBatchRun').disabled = false;
-      if (job.state === 'error') $('#batchStatus').className = 'status err';
-      renderBatchResult();
-      renderBatchProgress();
-      saveBatch();
-      loadOrders();
-      return;
-    }
-    await new Promise(r => setTimeout(r, 1500));
-  }
-  S.batchBusy = false;
-  $('#btnBatchRun').disabled = false;
-}
 
 /* ---------------- 母题库 · 岭南纹样志 ---------------- */
 // 每个母题配一张真实生成的纹样图（assets/presets/motif-*.png），
@@ -2633,123 +2426,6 @@ function renderChronicle() {
     el.classList.remove('in');
   });
   requestAnimationFrame(() => items.forEach(el => el.classList.add('in')));
-}
-
-/* ---------------- 预设图鉴 ---------------- */
-// 把素材库按「类型 × 品类」全部摊开：一屏看完 288 张预设，
-// 点任意一张直接套用到工作台，不用先猜哪个弹窗里有图。
-const ATLAS_TABS = [
-  { id: 'camera', label: '机位' },
-  { id: 'light', label: '光位' },
-  { id: 'slot', label: '构图' },
-  { id: 'bg', label: '背景' },
-  { id: 'motif', label: '纹样' },
-  { id: 'subject', label: '商品' },
-];
-let atlasTab = 'camera';
-let atlasCat = 'all';
-
-function atlasItems() {
-  const L = lib();
-  const cats = (S.state || {}).categories || [];
-  const catLabel = k => (cats.find(c => c.key === k) || {}).label || k;
-  const want = atlasCat === 'all' ? null : atlasCat;
-
-  // 机位 / 光位 / 构图：每个品类各一套，全部列出来。
-  if (['camera', 'light', 'slot'].includes(atlasTab)) {
-    const src = atlasTab === 'camera' ? L.cameras : atlasTab === 'light' ? L.lights : L.slots;
-    const out = [];
-    cats.forEach(c => {
-      if (want && c.key !== want) return;
-      (src || []).forEach(it => {
-        const rel = (it.presets || {})[c.key] || it.rel;
-        if (!rel) return;
-        out.push({ key: it.key, label: it.label, rel, url: imgUrl(rel),
-                   meta: catLabel(c.key), cat: c.key, kind: atlasTab });
-      });
-    });
-    return out;
-  }
-  if (atlasTab === 'bg') {
-    return (L.backgrounds || []).map(b => ({
-      key: b.key, label: b.label, rel: b.rel, url: b.url, meta: b.group || '背景', kind: 'bg',
-    }));
-  }
-  if (atlasTab === 'motif') {
-    return (L.motifs || []).map(m => ({
-      key: m.key, label: m.label, rel: m.rel, url: m.url, meta: '岭南母题', kind: 'motif',
-    }));
-  }
-  const out = [];
-  cats.forEach(c => {
-    if (want && c.key !== want) return;
-    (c.subjects || []).forEach(s => out.push({
-      key: s.rel, label: s.label, rel: s.rel, url: imgUrl(s.rel),
-      meta: c.label, cat: c.key, kind: 'subject',
-    }));
-  });
-  return out;
-}
-
-function renderAtlas() {
-  const tabs = $('#atlasTabs');
-  if (!tabs) return;
-  tabs.innerHTML = ATLAS_TABS.map(t =>
-    `<button data-t="${t.id}" class="${atlasTab === t.id ? 'on' : ''}">${t.label}</button>`).join('');
-  $$('#atlasTabs button').forEach(b => b.onclick = () => {
-    atlasTab = b.dataset.t;
-    atlasCat = 'all';
-    renderAtlas();
-  });
-
-  const catBox = $('#atlasCats');
-  const showCats = ['camera', 'light', 'slot', 'subject'].includes(atlasTab);
-  catBox.style.display = showCats ? '' : 'none';
-  if (showCats) {
-    const cats = (S.state || {}).categories || [];
-    catBox.innerHTML = [{ key: 'all', label: '全部' }, ...cats]
-      .map(c => `<button data-c="${esc(c.key)}" class="${atlasCat === c.key ? 'on' : ''}">${esc(c.label)}</button>`)
-      .join('');
-    $$('#atlasCats button').forEach(b => b.onclick = () => { atlasCat = b.dataset.c; renderAtlas(); });
-  }
-
-  const items = atlasItems();
-  const count = $('#atlasCount');
-  if (count) count.textContent = items.length + ' 张';
-  const grid = $('#atlasGrid');
-  grid.innerHTML = items.map(it => `
-    <button class="atlas-card" data-kind="${esc(it.kind)}" data-key="${esc(it.key)}"
-            data-cat="${esc(it.cat || '')}" title="套用到工作台">
-      <span class="ac-img"><img src="${it.url}" alt="${esc(it.label)}" loading="lazy"></span>
-      <span class="ac-tx"><b>${esc(it.label)}</b><small>${esc(it.meta)}</small></span>
-    </button>`).join('') || '<div class="pv-empty">这一类还没有预设图</div>';
-
-  $$('#atlasGrid .atlas-card').forEach(b => b.onclick = () => {
-    applyAtlas(b.dataset.kind, b.dataset.key, b.dataset.cat);
-  });
-}
-
-// 点图鉴卡片 = 套用到工作台对应槽位，并切过去，形成「看图选素材」的闭环。
-function applyAtlas(kind, key, cat) {
-  if (kind === 'subject') {
-    const c = ((S.state || {}).categories || []).find(x => x.key === cat);
-    if (c) { S.cat = c.key; S.subject = key; }
-  } else if (kind === 'camera') {
-    S.cat = cat || S.cat; S.camera = key; delete S.cameraRefs[key];
-  } else if (kind === 'light') {
-    S.cat = cat || S.cat; S.light = key; delete S.lightRefs[key];
-  } else if (kind === 'slot') {
-    S.cat = cat || S.cat; S.slots.add(key); S.activeSlot = key;
-  } else if (kind === 'bg') {
-    S.bg = key; delete S.bgRefs[key];
-  } else if (kind === 'motif') {
-    S.motif = key; S.motifPath = ''; S.motifConfirmed = false;
-  }
-  renderCats(); renderSubject(); renderSlots(); renderMotifs();
-  renderLibSlots(); paintSummary(); renderNodes(); auditSoon();
-  saveCache();
-  setView('work');
-  toast('已套用「' + (ATLAS_TABS.find(t => t.id === kind)?.label || '') + '」并进入工作台');
 }
 
 boot();
