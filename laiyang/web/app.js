@@ -2565,6 +2565,9 @@ function initSplitters() {
 function startNodeDrag(e, el) {
   if (innerWidth <= 1100) return;
   if (e.button !== 0) return;
+  // 按住空格时画布进入抓手模式，指针落在节点上也应该平移画布，
+  // 否则同一次拖动会同时移动节点和画布。
+  if (S.spaceDown) return;
   if (e.target.closest('button,textarea,input,select,.chip,a,.n-port')) return;
   e.preventDefault();
   const z = S.zoom || 1;
