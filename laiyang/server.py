@@ -158,6 +158,16 @@ REF_ROLE_TEXT = {
 }
 
 
+def _proxy_target(url, cfg):
+    """按设置决定直连还是走本机代理。
+
+    代理只改写请求地址并加一个 x-target-url 头，鉴权与请求体不变。
+    """
+    if not (cfg or {}).get("proxy"):
+        return url, {}
+    return prov_mod.PROXY_URL, {"x-target-url": url, "Origin": "http://127.0.0.1:8899"}
+
+
 def _ref_guide(refs):
     """按这次真实送出的参考图生成编号说明。
 
@@ -935,6 +945,8 @@ class Handler(BaseHTTPRequestHandler):
             if ptype == "ark" or (ptype == "custom" and item.get("protocol") == "ark"):
                 url = base + "/models"
                 hdrs = {"Authorization": "Bearer " + key} if key else {}
+                url, extra = _proxy_target(url, item)
+                hdrs.update(extra)
                 req = urllib.request.Request(url, headers=hdrs)
                 with urllib.request.urlopen(req, timeout=20) as r:
                     payload = json.loads(r.read().decode("utf-8"))
@@ -946,6 +958,8 @@ class Handler(BaseHTTPRequestHandler):
             if ptype in ("openai_compat", "gemini", "custom"):
                 url = base + "/models" if ptype == "openai_compat" else base + "/models"
                 hdrs = {"Authorization": "Bearer " + key} if key else {}
+                url, extra = _proxy_target(url, item)
+                hdrs.update(extra)
                 req = urllib.request.Request(url, headers=hdrs)
                 with urllib.request.urlopen(req, timeout=20) as r:
                     payload = json.loads(r.read().decode("utf-8"))

@@ -1631,6 +1631,8 @@ function applyPreset() {
   $('#cfgKey').value = '';
   $('#cfgKey').placeholder = cur.has_key ? '已保存（留空则不修改）' : '粘贴你的密钥';
   $('#cfgModels').innerHTML = (p.models || []).map(m => `<option value="${esc(m)}">`).join('');
+  // 代理是每个服务商各自的设置：有的接口本身允许跨域，有的必须转发。
+  $('#cfgProxy').checked = !!cur.proxy;
   // 自定义服务：多一层协议选择，raw 协议还要填完整 URL 与请求体模板。
   const isCustom = p.type === 'custom';
   $('#fldProto').style.display = isCustom ? '' : 'none';
@@ -1703,6 +1705,7 @@ function collectProvider() {
   delete item.has_key;
   const key = $('#cfgKey').value.trim();
   if (key) item.api_key = key;
+  item.proxy = $('#cfgProxy').checked;
   if (p.type === 'ark') {
     item.response_format = 'url';
     item.watermark = false;
@@ -1737,6 +1740,22 @@ async function saveSettings() {
     setTimeout(() => $('#modal').classList.remove('on'), 600);
   } catch (e) {
     setMsg('保存失败：' + e.message, 'err');
+  }
+}
+
+// 检测本机代理是否在跑：只发 OPTIONS 预检，不碰任何密钥和服务商。
+async function checkProxy() {
+  const base = 'http://127.0.0.1:8787/api/proxy';
+  setMsg('检测代理…');
+  try {
+    const r = await fetch(base, {
+      method: 'OPTIONS',
+      headers: { 'Access-Control-Request-Method': 'POST' },
+    });
+    if (r.status === 204) setMsg('代理可用：127.0.0.1:8787', 'ok');
+    else setMsg('代理返回 ' + r.status + '，请检查端口是否被占用', 'err');
+  } catch (e) {
+    setMsg('代理未启动：先运行 python proxy.py', 'err');
   }
 }
 
@@ -1890,6 +1909,7 @@ function bind() {
   on('#btnSet2', openSettings);
   on('#btnSaveCfg', saveSettings);
   on('#cfgTest', testConnection);
+  on('#cfgProxyPing', checkProxy);
   on('#cfgClear', clearKey);
   on('#cfgEye', () => {
     const i = $('#cfgKey');

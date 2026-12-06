@@ -491,6 +491,14 @@
           <input id="cfgResultPath" spellcheck="false" placeholder="data.0.b64_json">
         </label>
       </div>
+      <label class="fld">
+        <span>跨域</span>
+        <span class="proxy-row">
+          <label class="chk"><input type="checkbox" id="cfgProxy"> 通过本机代理转发</label>
+          <button class="sm ghost" type="button" id="cfgProxyPing">检测代理</button>
+        </span>
+      </label>
+      <p class="set-note" id="proxyNote">服务商不允许浏览器跨域时才需要。先运行 <code>python proxy.py</code>，默认监听 <code>127.0.0.1:8787</code>，只转发、不存储密钥。</p>
       <p class="set-note">密钥只写到本机 <code>laiyang/config.json</code>，不会上传到任何服务器。公共电脑用完请点「清除密钥」。</p>
       <p class="set-msg" id="cfgMsg" aria-live="polite"></p>
     </div>

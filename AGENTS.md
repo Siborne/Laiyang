@@ -16,8 +16,9 @@
 | 可选依赖 | `python -m pip install rembg onnxruntime`；默认不启用（首次会下载约 1GB 模型），设 `LAIYANG_REMBG=1` 才走 rembg |
 | 本地开发 | `cd laiyang`，再 `python server.py`；默认 `http://127.0.0.1:8899/` |
 | 换端口 | `$env:LAIYANG_PORT=8901; python server.py`（PowerShell） |
+| 本机代理（可选） | 仓库根目录 `python proxy.py`；默认 `127.0.0.1:8787`，仅转发、不落盘 |
 | 类型检查 | 未配置 |
-| 单元测试（全部） | `cd laiyang && python -m unittest discover -s tests -v`（37 个用例） |
+| 单元测试（全部） | `cd laiyang && python -m unittest discover -s tests -v`（43 个用例） |
 | 单元测试（单文件） | `cd laiyang && python -m unittest tests.test_pipeline -v` |
 | 单元测试（单用例） | `cd laiyang && python -m unittest tests.test_pipeline.TrustTests.test_material_overclaim_blocked -v` |
 | Lint（单文件） | 未配置 |
@@ -25,7 +26,7 @@
 | 格式化 | 未配置 |
 | 构建 | 未配置（静态页面，无构建步骤） |
 | 生成 / 迁移 | 无数据库、无迁移。素材库预设图由 `laiyang/tools/gen_presets.py` 调用 Seedream 生成 |
-| 入口与核心目录 | `laiyang/server.py` 本地服务与接口；`laiyang/pipeline.py` 场景库/背景库/抠像/合成/校验；`laiyang/figures.py` 构图/画幅/光位/机位/叙事；`laiyang/trust.py` 诚信校验；`laiyang/providers.py` 可插拔生图后端；`laiyang/tools/gen_presets.py` 预设图生成；`laiyang/web/` 前端（index.html + app.js + style.css）；`laiyang/tests/` 测试；`laiyang/out/` 出图；`laiyang/orders/` 来样单存档 |
+| 入口与核心目录 | `laiyang/server.py` 本地服务与接口；`laiyang/pipeline.py` 场景库/背景库/抠像/合成/校验；`laiyang/figures.py` 构图/画幅/光位/机位/叙事；`laiyang/trust.py` 诚信校验；`laiyang/providers.py` 可插拔生图后端；`proxy.py` 根目录可选本机转发代理（单文件、仅标准库）；`laiyang/tools/gen_presets.py` 预设图生成；`laiyang/web/` 前端（index.html + app.js + style.css）；`laiyang/tests/` 测试；`laiyang/out/` 出图；`laiyang/orders/` 来样单存档 |
 | 代码风格 | Python 4 空格缩进、中文注释、类型标注很少；前端原生 DOM、CSS 变量、无框架；沿用现有写法 |
 | 禁止事项 | 不提交 `config.json` 里的密钥；不删除 `reference/`；不把 mock 结果说成真实模型生成；未验证不说「已完成」；不改 `reference/read-image-snapshots` 里的原始快照 |
 
@@ -35,7 +36,7 @@
 改代码 -> python -m py_compile 相关 .py -> 启动服务实测接口 -> 截图/目视检查 -> 再谈完成
 ```
 
-当前有 37 个 unittest 用例，没有 lint。新增行为应补最小可运行测试。
+当前有 43 个 unittest 用例，没有 lint。新增行为应补最小可运行测试。
 
 ## 1. 当前真实状态
 
@@ -215,6 +216,15 @@
 - 不碰用户自己管理的未提交改动、进程和目录。
 
 ## 7. Git 与共享仓库
+
+### 7.1 本机代理（可选）
+
+`proxy.py` 只在「服务商不允许浏览器跨域」时才需要，默认关闭。
+
+- 启动：仓库根目录 `python proxy.py`，默认 `127.0.0.1:8787`；换端口用 `$env:LAIYANG_PROXY_PORT=8888`。
+- 前端在「生图 API 设置 → 跨域」勾选「通过本机代理转发」，配置里的 `proxy: true` 才会生效。
+- 代理只转发图片生成相关路径与 `/models`，只接受本机来源，拒绝内网 / 回环 / 云元数据地址，不落盘、不记录请求体与密钥。
+- 安全边界测试：`cd laiyang && python -m unittest tests.test_proxy -v`。
 
 远端 `https://github.com/Siborne/Laiyang`，分支 `main`：
 

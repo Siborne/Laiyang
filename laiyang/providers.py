@@ -28,6 +28,7 @@ import urllib.request
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(ROOT, "config.json")
+PROXY_URL = os.environ.get("LAIYANG_PROXY_URL") or "http://127.0.0.1:8787/api/proxy"
 
 DEFAULT_CONFIG = {
     "default": "mock",
@@ -136,6 +137,17 @@ class Provider(object):
     def ready(self):
         return True
 
+    def _endpoint(self, url):
+        """按设置决定直连还是走本机代理。
+
+        代理只是把同一个 URL 交给 127.0.0.1:8787 转发，请求体和鉴权头不变。
+        这样「浏览器能直连」和「必须代理」的服务商可以共用同一套 provider 代码。
+        """
+        if not self.cfg.get("proxy"):
+            return url, {}
+        # 代理只接受本机来源；服务端脚本不会自动带 Origin，这里显式声明。
+        return PROXY_URL, {"x-target-url": url, "Origin": "http://127.0.0.1:8899"}
+
 
 class MockProvider(Provider):
     """离线演示：优先用本地「图位预设模板」，没有模板时按场景挑背景。
@@ -223,9 +235,10 @@ class OpenAICompatProvider(Provider):
             body["negative_prompt"] = negative
         if self.cfg.get("response_format"):
             body["response_format"] = self.cfg["response_format"]
-        req = urllib.request.Request(base + "/images/generations",
+        url, extra = self._endpoint(base + "/images/generations")
+        req = urllib.request.Request(url,
                                      data=json.dumps(body).encode("utf-8"),
-                                     headers={"Content-Type": "application/json", **self._auth()},
+                                     headers={"Content-Type": "application/json", **self._auth(), **extra},
                                      method="POST")
         payload = self._call(req, timeout)
         item = (payload.get("data") or [{}])[0]
@@ -259,9 +272,10 @@ class OpenAICompatProvider(Provider):
             parts.append(raw)
             parts.append(b"\r\n")
         parts.append(("--%s--\r\n" % boundary).encode("utf-8"))
-        req = urllib.request.Request(base + "/images/edits", data=b"".join(parts),
+        url, extra = self._endpoint(base + "/images/edits")
+        req = urllib.request.Request(url, data=b"".join(parts),
                                      headers={"Content-Type": "multipart/form-data; boundary=" + boundary,
-                                              **self._auth()}, method="POST")
+                                              **self._auth(), **extra}, method="POST")
         payload = self._call(req, timeout)
         item = (payload.get("data") or [{}])[0]
         if item.get("b64_json"):
@@ -318,10 +332,11 @@ class ArkProvider(Provider):
             body["image"] = ["data:%s;base64,%s" % (
                 r.get("mime") or "image/png",
                 base64.b64encode(r["bytes"]).decode("ascii")) for r in refs[:10]]
-        req = urllib.request.Request(base + "/images/generations",
+        url, extra = self._endpoint(base + "/images/generations")
+        req = urllib.request.Request(url,
                                      data=json.dumps(body).encode("utf-8"),
                                      headers={"Content-Type": "application/json",
-                                              "Authorization": "Bearer " + key},
+                                              "Authorization": "Bearer " + key, **extra},
                                      method="POST")
         payload = self._call(req, int(self.cfg.get("timeout", 300)))
         item = (payload.get("data") or [{}])[0]
@@ -381,9 +396,10 @@ class GeminiProvider(Provider):
                     "mimeType": r.get("mime") or "image/png",
                     "data": base64.b64encode(r["bytes"]).decode("ascii")}})
         body = {"contents": [{"role": "user", "parts": parts}]}
-        url = "%s/models/%s:generateContent?key=%s" % (base, model, urllib.parse.quote(key))
+        target = "%s/models/%s:generateContent?key=%s" % (base, model, urllib.parse.quote(key))
+        url, extra = self._endpoint(target)
         req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"),
-                                     headers={"Content-Type": "application/json"}, method="POST")
+                                     headers={"Content-Type": "application/json", **extra}, method="POST")
         try:
             with urllib.request.urlopen(req, timeout=int(self.cfg.get("timeout", 300))) as r:
                 payload = json.loads(r.read().decode("utf-8"))
@@ -486,7 +502,9 @@ class TemplateProvider(Provider):
         headers.update(self.cfg.get("headers") or {})
         if self.cfg.get("api_key") and "Authorization" not in headers:
             headers["Authorization"] = "Bearer " + self.cfg["api_key"]
-        req = urllib.request.Request(url, data=body.encode("utf-8"), headers=headers, method="POST")
+        target, extra = self._endpoint(url)
+        headers.update(extra)
+        req = urllib.request.Request(target, data=body.encode("utf-8"), headers=headers, method="POST")
         try:
             with urllib.request.urlopen(req, timeout=int(self.cfg.get("timeout", 300))) as r:
                 payload = json.loads(r.read().decode("utf-8"))
@@ -579,7 +597,9 @@ class CustomProvider(Provider):
         headers = {"Content-Type": "multipart/form-data; boundary=" + boundary}
         if key:
             headers["Authorization"] = "Bearer " + key
-        req = urllib.request.Request(base + "/images/edits", data=b"".join(parts),
+        target, extra = self._endpoint(base + "/images/edits")
+        headers.update(extra)
+        req = urllib.request.Request(target, data=b"".join(parts),
                                      headers=headers, method="POST")
         return self._pick(self._call(req, timeout), "custom:openai-edit")
 
@@ -628,7 +648,9 @@ class CustomProvider(Provider):
         headers.update(self.cfg.get("headers") or {})
         if self.cfg.get("api_key") and "Authorization" not in headers:
             headers["Authorization"] = "Bearer " + self.cfg["api_key"]
-        req = urllib.request.Request(url, data=body.encode("utf-8"), headers=headers, method="POST")
+        target, extra = self._endpoint(url)
+        headers.update(extra)
+        req = urllib.request.Request(target, data=body.encode("utf-8"), headers=headers, method="POST")
         payload = self._call(req, int(self.cfg.get("timeout", 300)))
         val = payload
         for seg in (self.cfg.get("result_path") or "data.0.b64_json").split("."):
@@ -643,7 +665,9 @@ class CustomProvider(Provider):
         headers = {"Content-Type": "application/json"}
         if key:
             headers["Authorization"] = "Bearer " + key
-        req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"),
+        target, extra = self._endpoint(url)
+        headers.update(extra)
+        req = urllib.request.Request(target, data=json.dumps(body).encode("utf-8"),
                                      headers=headers, method="POST")
         return self._call(req, timeout)
 

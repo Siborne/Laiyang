@@ -573,6 +573,12 @@ body.lb-open{overflow:hidden}
 .kw input{padding-right:62px}
 .kw .ghost{position:absolute;right:6px;top:50%;transform:translateY(-50%);
   border:1px solid var(--line);background:#fff;border-radius:6px;padding:4px 9px;font-size:11px;color:var(--ink-2)}
+/* 代理开关：勾选框 + 检测按钮，不要套 .kw 的绝对定位。 */
+.proxy-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.chk{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-2);cursor:pointer}
+.chk input{width:auto;margin:0;accent-color:var(--zhu)}
+.proxy-row .ghost{border:1px solid var(--line);background:#fff;border-radius:6px;
+  padding:4px 9px;font-size:11px;color:var(--ink-2);cursor:pointer}
 .set-note{font-size:10.5px;color:var(--ink-3);line-height:1.6;margin:10px 0 0;
   background:#FAF6ED;border-radius:8px;padding:9px 11px}
 .set-note code{background:#EFE7D8;padding:1px 5px;border-radius:3px;font-size:10px}
