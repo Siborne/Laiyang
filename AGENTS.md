@@ -17,7 +17,7 @@
 | 本地开发 | `cd laiyang`，再 `python server.py`；默认 `http://127.0.0.1:8899/` |
 | 换端口 | `$env:LAIYANG_PORT=8901; python server.py`（PowerShell） |
 | 类型检查 | 未配置 |
-| 单元测试（全部） | `cd laiyang && python -m unittest discover -s tests -v`（36 个用例） |
+| 单元测试（全部） | `cd laiyang && python -m unittest discover -s tests -v`（37 个用例） |
 | 单元测试（单文件） | `cd laiyang && python -m unittest tests.test_pipeline -v` |
 | 单元测试（单用例） | `cd laiyang && python -m unittest tests.test_pipeline.TrustTests.test_material_overclaim_blocked -v` |
 | Lint（单文件） | 未配置 |
@@ -35,7 +35,7 @@
 改代码 -> python -m py_compile 相关 .py -> 启动服务实测接口 -> 截图/目视检查 -> 再谈完成
 ```
 
-当前有 36 个 unittest 用例，没有 lint。新增行为应补最小可运行测试。
+当前有 37 个 unittest 用例，没有 lint。新增行为应补最小可运行测试。
 
 ## 1. 当前真实状态
 
@@ -75,6 +75,7 @@
 - 纹样是**商品表面的花纹**，不是背景贴图：`figures.MOTIF_SURFACE` 按品类定义落位（陶瓷器物外壁、服装面料、
   茶叶罐身 / 盒面、文创随材质、农产品礼盒 / 包装 / 垫布），`figures.motif_prompt()` 生成对应提示词。
   农产品没有可承印器表，未确认时 `build_prompt` 返回 warning，前端发样前弹窗确认（`motif_confirmed`）。
+- 场景表底稿是给像素锁定写的空镜；`server._scene_environment()` 会剥掉「画面中没有任何物体 / 没有衣物 / 中央空置 / 用于放置」等措辞，图生图只保留环境描述，否则会和「把商品画在这里」打架。`test_empty_background_wording_stripped_for_img2img` 覆盖 5 品类 × 8 构图。
 - 工作台「07 提示词」面板调 `POST /api/prompt`，逐张显示完整提示词、实际参考图缩略图与职责，可编辑 / 恢复原文；
   改动存 `promptDraft[slot]`，发样时覆盖自动拼的提示词。预览与真实发样共用 `server.build_prompt()`。
 - 真实后端不支持图生图时直接报错（`server.decide_mode()`），不会偷偷退回图层合成。只有 mock 与单张重出勾
@@ -132,7 +133,7 @@
 - 工作台内出图：点「发样」不跳页，右侧面板进度 0→100%，完成后可最小化 / 恢复 / 关闭，图集同步出现成品。
 - 刷新恢复：品类、主体、构图勾选、机位 / 光位 / 背景 / 纹样、SKU、补充要求与当前视图全部还原，图集仍有上一单成果；图集页历史分组可载入旧单。
 - 移动端 390 宽：`scrollWidth == clientWidth`，选择器两列卡片、标签完整。
-- 36 个 unittest 全通过（含自动路由、素材库预设图完整性、custom 三协议、私有文件不可读）。
+- 37 个 unittest 全通过（含自动路由、素材库预设图完整性、custom 三协议、私有文件不可读）。
 
 未验证：
 

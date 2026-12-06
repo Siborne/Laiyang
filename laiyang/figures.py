@@ -249,6 +249,7 @@ def motif_prompt(category, motif_name, confirmed=False):
         return "", ("「%s」没有可承印的器表，纹样只能落在%s上。确认后再发样。"
                     % (name, cfg["surface"]))
     return ("商品表面纹样：把「%s」母题作为真实材质花纹施加在%s上，%s%s"
+            "商品本身的器型、底色与材质不变；若原有花纹，用本纹样替换原有装饰。"
             "纹样要跟随商品透视与光照，与商品是一体的，不是后期贴图。"
             % (name, cfg["surface"], cfg["how"], cfg["avoid"])), ""
 

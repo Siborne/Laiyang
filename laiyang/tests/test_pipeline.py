@@ -411,6 +411,9 @@ class ApiTests(unittest.TestCase):
         self.assertIn("器物外壁", item["prompt"])
         self.assertNotIn("背景纹样", item["prompt"])
         self.assertNotIn("不要覆盖商品", item["prompt"])
+        # 商品自带花纹时，用新纹样替换装饰，但器型与底色不能变。
+        self.assertIn("器型、底色与材质不变", item["prompt"])
+        self.assertIn("替换原有装饰", item["prompt"])
         self.assertEqual(item["warning"], "")
         self.assertTrue(r["motif_surface"]["default"])
 
@@ -435,6 +438,23 @@ class ApiTests(unittest.TestCase):
         self.assertIn("荷莲", preview)
         self.assertIn("面料表面", preview)
         self.assertIn("加一点晨雾", preview)
+
+    def test_empty_background_wording_stripped_for_img2img(self):
+        """图生图提示词里不能出现「空镜专用」的措辞，否则和画商品打架。
+
+        场景表同时给像素锁定（要空背景）和图生图（要商品）用，
+        「画面中没有任何物体 / 没有衣物 / 中央空置」只对前者成立。
+        """
+        import server
+        bad = ("没有任何", "没有衣物", "没有文字水印", "空置区域",
+               "干净空位", "用于放置", "台面商品")
+        for cat in ("ceramic", "apparel", "tea", "craft", "produce"):
+            for slot in figures.SLOTS:
+                data = {"category": cat, "selling_points": [], "light": "natural",
+                        "camera": "front", "narrative": "standard"}
+                prompt, _, _ = server.build_prompt(data, slot, cat, "natural")
+                for word in bad:
+                    self.assertNotIn(word, prompt, "%s/%s 残留空镜措辞「%s」" % (cat, slot, word))
 
     def test_user_reference_images_go_into_the_model(self):
         """用户自己上传的参考图必须真的进入参考图列表，并写进来样单存档。

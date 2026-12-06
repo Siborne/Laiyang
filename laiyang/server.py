@@ -19,6 +19,7 @@ import io
 import json
 import mimetypes
 import os
+import re
 import time
 import urllib.parse
 import urllib.request
@@ -174,6 +175,59 @@ def _ref_guide(refs):
             % (len(refs), "；\n".join(lines)))
 
 
+_EMPTY_SCENE_MARKERS = (
+    "画面中没有任何", "没有任何商品", "没有任何衣物", "没有任何茶具",
+    "没有任何茶叶", "没有任何果实", "没有任何食物", "没有任何成品",
+    "没有任何展品", "没有道具", "没有模特", "没有杯碗", "没有包装",
+    # 分句里不带「没有任何」的写法，例如「四周压暗、没有衣物、没有文字」。
+    "没有衣物", "没有文字", "没有水印",
+)
+# 按长度倒序匹配：否则「…放置农产品」会先吃掉「…放置农产品商品」的前半段，
+# 在环境描述里留下一个孤零零的「商品」。
+_PLACEMENT_PHRASES = tuple(sorted((
+    "，台面中央偏下留出干净空置区域",
+    "，中央区域空置",
+    "，画面中央留出干净空位用于平铺展示商品",
+    "，画面中央留出大片干净空位用于商品",
+    "，画面中央偏下留出干净空位放置商品",
+    "，画面中央偏下留出干净空位放置文创商品",
+    "，画面中央偏下留出干净空位放置农产品商品",
+    "，画面中央偏下留出干净空位放置农产品",
+    "，画面中央偏下留出干净空位",
+    "，画面中央偏下留出干净空位用于放置服装商品",
+    "，画面中央偏下留出空置台面",
+    "，画面中央偏下留出空位放置展品",
+    "，画面中央留出干净空位放置农产品",
+    "，画面中央留出干净空位放置",
+), key=len, reverse=True))
+
+
+def _scene_environment(text):
+    """把「空背景」底稿裁成纯环境描述。
+
+    场景表同时服务两种用途：像素锁定要一张没有商品的空镜，图生图要的是
+    环境 + 商品。底稿里的「没有任何物体 / 没有衣物 / 中央空置」只对前者成立，
+    直接拼进图生图提示词会和「把商品画在这里」互相打架，所以在这一层剥掉。
+    """
+    base = text
+    for marker in _EMPTY_SCENE_MARKERS:
+        if marker in base:
+            # 空镜否定句通常在同一句末尾，截到该分句起点即可。
+            head, _, _ = base.partition(marker)
+            cut = max(head.rfind("，"), head.rfind("。"), head.rfind("；"))
+            base = head[:cut] if cut > 0 else head
+    for phrase in _PLACEMENT_PHRASES:
+        base = base.replace(phrase, "")
+    # 「前景一块粗木台面，画面中央偏下留出…」删掉落位分句后会剩下
+    # 「前景一块粗木台面商品」这种粘连，先补一个停顿再清孤立名词。
+    base = re.sub(r"(台面|桌面|布面)(?=(商品|农产品|文创商品|展品))", r"\1，", base)
+    # 注意：结束位置也要算，否则句末的「…台面，商品。」会漏掉。
+    base = re.sub(r"[，、；]?(商品|农产品|文创商品)(?=[，。；]|$)", "", base)
+    base = re.sub(r"，\s*。", "。", base)
+    base = re.sub(r"[，、；]{2,}", "，", base)
+    return base.rstrip("。，；、") + "。"
+
+
 def build_prompt(data, slot, category, light):
     """拼一张图的提示词。预览接口和真实发样共用这一份，避免「看到的」和「发出的」不一致。
 
@@ -199,19 +253,10 @@ def build_prompt(data, slot, category, light):
                                             camera=camera, scene_suffix=False)
     else:
         # 场景表里的底稿是按「空背景」写的（给像素锁定用）。图生图要画商品，
-        # 直接拼会把「画面中没有任何物体」带进去，和后面的构图要求打架。
-        base = cfg["prompt"]
-        if "画面中没有任何物体" in base:
-            head = base.split("画面中没有任何物体")[0]
-            # 去掉为「纯背景」准备的落位 / 空置措辞，只保留环境，
-            # 商品落位交给后面的构图要求，避免两句话互相打架。
-            for phrase in ("，台面中央偏下留出干净空置区域",
-                           "，中央区域空置",
-                           "，画面中央留出大片干净空位用于商品"):
-                head = head.replace(phrase, "")
-            base = head.rstrip("。，") + "。"
-        prompt = base + figures.slot_prompt(slot, light, narrative=narrative,
-                                            camera=camera)
+        # 直接拼会把「画面中没有任何物体 / 没有衣物 / 中央区域空置」带进去，
+        # 和后面的构图要求打架。这里只保留环境描述，落位交给构图要求。
+        prompt = _scene_environment(cfg["prompt"]) + figures.slot_prompt(
+            slot, light, narrative=narrative, camera=camera)
     if sp:
         prompt += "卖点侧重：%s，画面需呼应这些卖点。" % "、".join(sp)
     motif_name = (data.get("motif_name") or "").strip()

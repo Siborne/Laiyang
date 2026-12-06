@@ -518,9 +518,9 @@ svg.wire circle{fill:var(--zhu)}
 .pv-item textarea:focus{outline:none;background:#fff}
 .pv-act{display:flex;gap:6px;justify-content:flex-end;padding:6px 9px;border-top:1px dashed var(--line-2)}
 .pv-warn{padding:7px 9px;background:#FDF6F4;color:#8C3A2E;font-size:10.5px;line-height:1.6}
-.pv-refs{display:flex;gap:6px;padding:8px 9px 4px;overflow-x:auto}
-.pv-ref{width:56px;margin:0;flex:0 0 auto;text-align:center}
-.pv-ref img{width:56px;height:56px;object-fit:cover;border-radius:5px;border:1px solid var(--line);
+.pv-refs{display:flex;flex-wrap:wrap;gap:6px;padding:8px 9px 4px}
+.pv-ref{width:60px;margin:0;flex:0 0 auto;text-align:center}
+.pv-ref img{width:60px;height:60px;object-fit:cover;border-radius:5px;border:1px solid var(--line);
   background:#F5F1E7;display:block}
 .pv-ref figcaption{margin-top:3px;font-size:9px;line-height:1.3;color:var(--ink-4);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
