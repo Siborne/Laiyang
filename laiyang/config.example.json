@@ -25,21 +25,16 @@
       "model": "gemini-2.5-flash-image",
       "timeout": 300
     },
-    "local_comfy": {
-      "type": "comfyui",
-      "label": "本地 ComfyUI（图生图）",
-      "base_url": "http://127.0.0.1:8188",
-      "workflow_path": "C:/path/to/workflow_api.json",
-      "timeout": 600
-    },
     "custom": {
-      "type": "template",
-      "label": "自定义 HTTP 服务",
-      "url": "https://your-endpoint",
+      "type": "custom",
+      "label": "自定义服务",
+      "protocol": "openai",
+      "base_url": "https://your-gateway.com/v1",
       "api_key": "",
-      "headers": {},
-      "body": "{\"prompt\":\"{prompt}\",\"size\":\"{size}\",\"negative_prompt\":\"{negative}\",\"image\":\"{ref_images}\"}",
-      "result_path": "data.0.b64_json"
+      "model": "your-image-model",
+      "response_format": "b64_json",
+      "timeout": 300,
+      "_raw_protocol_note": "protocol 改成 raw 时，改用 url / body / result_path 三项，见 README"
     }
   }
 }

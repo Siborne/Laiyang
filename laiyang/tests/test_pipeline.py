@@ -6,13 +6,17 @@
 """
 
 import io
+import base64
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from PIL import Image
@@ -140,7 +144,11 @@ class ApiTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        env = dict(os.environ, LAIYANG_PORT=cls.PORT, PYTHONIOENCODING="utf-8")
+        # 测试产物写临时目录，不污染用户的 out/ 与 orders/（图集会读 orders/）。
+        # 目录放在工程同盘的上级：Windows 下跨盘 relpath 会失败，换盘就测不到真实路径逻辑。
+        cls.data_dir = tempfile.mkdtemp(prefix="laiyang-test-", dir=os.path.dirname(ROOT))
+        env = dict(os.environ, LAIYANG_PORT=cls.PORT, PYTHONIOENCODING="utf-8",
+                   LAIYANG_DATA_DIR=cls.data_dir)
         cls.proc = subprocess.Popen([sys.executable, "server.py"], cwd=ROOT, env=env,
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         for _ in range(60):
@@ -158,6 +166,7 @@ class ApiTests(unittest.TestCase):
             cls.proc.wait(5)
         except Exception:
             cls.proc.kill()
+        shutil.rmtree(cls.data_dir, ignore_errors=True)
 
     @classmethod
     def get(cls, path):
@@ -366,6 +375,13 @@ class ApiTests(unittest.TestCase):
             self.assertNotIn("api_key", item, name)
             self.assertIn("has_key", item, name)
 
+    def test_img_endpoint_does_not_expose_private_files(self):
+        """静态图片接口只能取素材 / 产物，不能把聊天记录和本机密钥读出去。"""
+        for p in ("reference/opencode.db", ".dumate/x", "laiyang/config.json"):
+            with self.assertRaises(urllib.error.HTTPError) as cm:
+                self.get("/api/img?p=" + urllib.parse.quote(p))
+            self.assertEqual(cm.exception.code, 404, p)
+
     def test_user_reference_images_go_into_the_model(self):
         """用户自己上传的参考图必须真的进入参考图列表，并写进来样单存档。
 
@@ -386,6 +402,127 @@ class ApiTests(unittest.TestCase):
         self.assertIn("subject", roles)
         self.assertIn("extra", roles)
         self.assertEqual(r["record"]["extra_refs"], [extra])
+
+
+class CustomProviderTests(unittest.TestCase):
+    """自定义生图服务：三种协议都要能正确发请求、取回图片。
+
+    用本地假服务器模拟中转站，不依赖任何真实 API 或密钥。
+    """
+
+    PORT = 8977
+    PNG_B64 = base64.b64encode(solid_png((8, 8))).decode()
+
+    @classmethod
+    def setUpClass(cls):
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+
+        cls.seen = {}
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(n)
+                cls.seen["path"] = self.path
+                cls.seen["ctype"] = self.headers.get("Content-Type") or ""
+                cls.seen["auth"] = self.headers.get("Authorization") or ""
+                if "json" in cls.seen["ctype"]:
+                    cls.seen["body"] = json.loads(raw.decode("utf-8"))
+                out = json.dumps({"data": [{"b64_json": cls.PNG_B64}]}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+
+        cls.srv = HTTPServer(("127.0.0.1", cls.PORT), H)
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+
+    def provider(self, **cfg):
+        import providers
+        base = {"type": "custom", "api_key": "test-key"}
+        base.update(cfg)
+        return providers.CustomProvider("t", base)
+
+    def test_openai_text2img(self):
+        p = self.provider(protocol="openai", model="m1",
+                          base_url="http://127.0.0.1:%d/v1" % self.PORT)
+        r = p.generate("hello", "1024x1024", mode="text2img")
+        self.assertTrue(r.get("bytes"))
+        self.assertEqual(self.seen["path"], "/v1/images/generations")
+        self.assertEqual(self.seen["auth"], "Bearer test-key")
+        self.assertEqual(self.seen["body"]["prompt"], "hello")
+        self.assertEqual(self.seen["body"]["model"], "m1")
+
+    def test_openai_img2img_uses_multipart_edits(self):
+        p = self.provider(protocol="openai", model="m1",
+                          base_url="http://127.0.0.1:%d/v1" % self.PORT)
+        refs = [{"bytes": b"xx", "mime": "image/png"}]
+        r = p.generate("edit", "1024x1024", ref_images=refs, mode="img2img")
+        self.assertTrue(r.get("bytes"))
+        self.assertEqual(self.seen["path"], "/v1/images/edits")
+        self.assertIn("multipart/form-data", self.seen["ctype"])
+
+    def test_ark_protocol_puts_images_in_array(self):
+        p = self.provider(protocol="ark", model="m2",
+                          base_url="http://127.0.0.1:%d/v3" % self.PORT)
+        refs = [{"bytes": b"xx", "mime": "image/png"}]
+        p.generate("hi", "1024x1024", ref_images=refs)
+        self.assertEqual(self.seen["path"], "/v3/images/generations")
+        self.assertIn("image", self.seen["body"])
+        self.assertTrue(self.seen["body"]["image"][0].startswith("data:image/png;base64,"))
+
+    def test_raw_protocol_uses_own_url_and_body(self):
+        p = self.provider(protocol="raw",
+                          url="http://127.0.0.1:%d/any" % self.PORT,
+                          body='{"p":"{prompt}","s":"{size}"}')
+        p.generate("raw!", "768x768")
+        self.assertEqual(self.seen["path"], "/any")
+        self.assertEqual(self.seen["body"], {"p": "raw!", "s": "768x768"})
+
+    def test_ready_rules(self):
+        self.assertFalse(self.provider(protocol="raw", url="").ready())
+        self.assertTrue(self.provider(protocol="raw", url="http://x").ready())
+        self.assertFalse(self.provider(protocol="openai", base_url="", model="").ready())
+        self.assertTrue(self.provider(protocol="openai", base_url="http://x", model="m").ready())
+        # 本机 / 内网网关常常不校验密钥：custom 的 openai 协议允许空 key。
+        self.assertTrue(self.provider(protocol="openai", base_url="http://x", model="m",
+                                      api_key="").ready())
+
+    def test_raw_escapes_prompt_quotes(self):
+        # 提示词里有引号 / 换行时，模板拼出来必须仍是合法 JSON，不能被截断。
+        p = self.provider(protocol="raw",
+                          url="http://127.0.0.1:%d/any" % self.PORT,
+                          body='{"p":"{prompt}","n":"{negative}"}')
+        p.generate('白瓷杯 "描金"\n第二行', "1024x1024", negative='不要 "文字"')
+        self.assertEqual(self.seen["body"]["p"], '白瓷杯 "描金"\n第二行')
+        self.assertEqual(self.seen["body"]["n"], '不要 "文字"')
+
+    def test_raw_passes_ref_images_as_json_array(self):
+        # 模板里不带引号写 {ref_images} 时，要替换成真正的 JSON 数组而不是字符串。
+        p = self.provider(protocol="raw",
+                          url="http://127.0.0.1:%d/any" % self.PORT,
+                          body='{"p":"{prompt}","image":{ref_images}}')
+        ref = {"bytes": b"\x89PNG\r\n", "mime": "image/png"}
+        p.generate("with ref", "1024x1024", ref_images=[ref])
+        self.assertIsInstance(self.seen["body"]["image"], list)
+        self.assertTrue(self.seen["body"]["image"][0].startswith("data:image/png;base64,"))
+
+    def test_raw_rejects_broken_template(self):
+        p = self.provider(protocol="raw",
+                          url="http://127.0.0.1:%d/any" % self.PORT,
+                          body='{"p":"{prompt}"')
+        with self.assertRaises(Exception) as cm:
+            p.generate("x", "1024x1024")
+        self.assertIn("JSON", str(cm.exception))
 
 
 if __name__ == "__main__":

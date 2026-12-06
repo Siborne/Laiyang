@@ -61,12 +61,16 @@ DEFAULT_CONFIG = {
             "model": "gemini-2.5-flash-image",
             "timeout": 300,
         },
-        "local_comfy": {
-            "type": "comfyui",
-            "label": "本地 ComfyUI（图生图）",
-            "base_url": "http://127.0.0.1:8188",
-            "workflow_path": "",
-            "timeout": 600,
+        # 自定义：中转站 / 自建网关 / 本地服务都走这里，由用户选协议。
+        "custom": {
+            "type": "custom",
+            "label": "自定义服务",
+            "protocol": "openai",
+            "base_url": "",
+            "api_key": "",
+            "model": "",
+            "response_format": "b64_json",
+            "timeout": 300,
         },
     },
 }
@@ -497,6 +501,171 @@ class TemplateProvider(Provider):
                 "note": "template:" + ("i2i" if refs else "t2i")}
 
 
+class CustomProvider(Provider):
+    """自定义生图服务。
+
+    很多中转站（new-api / one-api / 各类聚合网关）都提供「OpenAI 兼容」的生图接口，
+    但地址、路径、字段名各不相同；也有站点用火山方舟协议。所以这里不做硬编码，
+    由用户在设置页选协议，再填地址 / 密钥 / 模型名。
+
+    protocol:
+      openai  —— POST {base_url}/images/generations，图生图走 /images/edits（multipart）
+      ark     —— POST {base_url}/images/generations，image 字段放 data URL 数组
+      raw     —— 用户自己给完整 URL + 请求体模板，用 {prompt} {size} {ref_images} 占位
+    """
+
+    type = "custom"
+    capabilities = ("text2img", "img2img", "edit")
+
+    def _protocol(self):
+        return (self.cfg.get("protocol") or "openai").lower()
+
+    def ready(self):
+        if self._protocol() == "raw":
+            return bool(self.cfg.get("url"))
+        return bool(self.cfg.get("base_url") and self.cfg.get("model"))
+
+    def generate(self, prompt, size="1024x1024", ref_images=None, scene=None,
+                 mode="auto", negative=""):
+        proto = self._protocol()
+        refs = [r for r in (ref_images or []) if r.get("bytes")]
+        if proto == "raw":
+            return self._raw(prompt, size, refs, negative)
+        if proto == "ark":
+            return self._ark(prompt, size, refs, negative)
+        return self._openai(prompt, size, refs, negative, mode)
+
+    # ---------- OpenAI 兼容（含多数中转站） ----------
+    def _openai(self, prompt, size, refs, negative, mode):
+        base = (self.cfg.get("base_url") or "").rstrip("/")
+        key = self.cfg.get("api_key") or ""
+        model = self.cfg.get("model") or ""
+        if not base or not model:
+            raise ProviderError("自定义服务需要 Base URL 与模型名")
+        timeout = int(self.cfg.get("timeout", 300))
+        use_edit = mode in ("img2img", "edit") or (mode == "auto" and refs)
+        if use_edit and refs:
+            return self._openai_edit(base, key, prompt, size, refs, timeout)
+        body = {"model": model, "prompt": prompt, "n": 1, "size": size}
+        if negative:
+            body["negative_prompt"] = negative
+        if self.cfg.get("response_format"):
+            body["response_format"] = self.cfg["response_format"]
+        payload = self._post_json(base + "/images/generations", body, key, timeout)
+        return self._pick(payload, "custom:openai")
+
+    def _openai_edit(self, base, key, prompt, size, refs, timeout):
+        model = self.cfg.get("image_edit_model") or self.cfg.get("model")
+        boundary = "----laiyang" + str(int(time.time() * 1000))
+        parts = []
+
+        def field(name, value):
+            parts.append(("--%s\r\nContent-Disposition: form-data; name=\"%s\"\r\n\r\n%s\r\n"
+                          % (boundary, name, value)).encode("utf-8"))
+
+        field("model", model)
+        field("prompt", prompt)
+        field("n", "1")
+        if self.cfg.get("response_format"):
+            field("response_format", self.cfg["response_format"])
+        for i, r in enumerate(refs):
+            ext = mimetypes.guess_extension(r.get("mime") or "image/png") or ".png"
+            parts.append(("--%s\r\nContent-Disposition: form-data; name=\"image[]\"; "
+                          "filename=\"ref%d%s\"\r\nContent-Type: %s\r\n\r\n"
+                          % (boundary, i, ext, r.get("mime") or "image/png")).encode("utf-8"))
+            parts.append(r["bytes"])
+            parts.append(b"\r\n")
+        parts.append(("--%s--\r\n" % boundary).encode("utf-8"))
+        headers = {"Content-Type": "multipart/form-data; boundary=" + boundary}
+        if key:
+            headers["Authorization"] = "Bearer " + key
+        req = urllib.request.Request(base + "/images/edits", data=b"".join(parts),
+                                     headers=headers, method="POST")
+        return self._pick(self._call(req, timeout), "custom:openai-edit")
+
+    # ---------- 火山方舟协议 ----------
+    def _ark(self, prompt, size, refs, negative):
+        base = (self.cfg.get("base_url") or "https://ark.cn-beijing.volces.com/api/v3").rstrip("/")
+        key = self.cfg.get("api_key") or ""
+        model = self.cfg.get("model") or ""
+        if not model:
+            raise ProviderError("自定义（方舟协议）需要模型名")
+        body = {"model": model, "prompt": prompt, "size": size,
+                "response_format": self.cfg.get("response_format") or "url",
+                "watermark": bool(self.cfg.get("watermark"))}
+        if refs:
+            body["image"] = ["data:%s;base64,%s" % (r.get("mime") or "image/png",
+                                                    base64.b64encode(r["bytes"]).decode("ascii"))
+                             for r in refs]
+        payload = self._post_json(base + "/images/generations", body, key,
+                                  int(self.cfg.get("timeout", 300)))
+        return self._pick(payload, "custom:ark")
+
+    # ---------- 完全自定义 HTTP ----------
+    def _raw(self, prompt, size, refs, negative):
+        url = self.cfg.get("url") or ""
+        if not url:
+            raise ProviderError("自定义协议需要完整请求 URL")
+        refs_url = ["data:%s;base64,%s" % (r.get("mime") or "image/png",
+                                           base64.b64encode(r["bytes"]).decode("ascii")) for r in refs]
+        body = (self.cfg.get("body") or '{"prompt":"{prompt}","size":"{size}"}')
+        # 占位符按「JSON 值」替换：模板里通常写成 "prompt":"{prompt}"，
+        # 这时需要的是转义后的字符串内容；写成 {ref_images}（不带引号）时
+        # 需要的是完整 JSON 数组。两种写法都支持，避免用户为了引号踩坑。
+        def esc_str(s):
+            return json.dumps(s, ensure_ascii=False)[1:-1]
+
+        body = body.replace("{prompt}", esc_str(prompt))
+        body = body.replace("{negative}", esc_str(negative or ""))
+        body = body.replace("{size}", size)
+        body = body.replace("{ref_images}", json.dumps(refs_url, ensure_ascii=False))
+        try:
+            json.loads(body)
+        except ValueError:
+            # 把「模板拼出来不是合法 JSON」提前说清楚，比在上游返回 400 后再猜好。
+            raise ProviderError("请求体模板不是合法 JSON，请检查引号与占位符位置")
+        headers = {"Content-Type": "application/json"}
+        headers.update(self.cfg.get("headers") or {})
+        if self.cfg.get("api_key") and "Authorization" not in headers:
+            headers["Authorization"] = "Bearer " + self.cfg["api_key"]
+        req = urllib.request.Request(url, data=body.encode("utf-8"), headers=headers, method="POST")
+        payload = self._call(req, int(self.cfg.get("timeout", 300)))
+        val = payload
+        for seg in (self.cfg.get("result_path") or "data.0.b64_json").split("."):
+            val = val[int(seg)] if isinstance(val, list) else val.get(seg)
+            if val is None:
+                raise ProviderError("result_path 取不到值：" + (self.cfg.get("result_path") or ""))
+        return {"bytes": _as_bytes(val), "format": "png",
+                "note": "custom:raw" + ("-i2i" if refs else "-t2i")}
+
+    # ---------- 公共 ----------
+    def _post_json(self, url, body, key, timeout):
+        headers = {"Content-Type": "application/json"}
+        if key:
+            headers["Authorization"] = "Bearer " + key
+        req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"),
+                                     headers=headers, method="POST")
+        return self._call(req, timeout)
+
+    def _call(self, req, timeout):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            raise ProviderError("HTTP %s: %s" % (e.code, e.read()[:500].decode("utf-8", "ignore")))
+        except Exception as e:
+            raise ProviderError("请求失败：%s" % e)
+
+    def _pick(self, payload, note):
+        item = (payload.get("data") or [{}])[0] if isinstance(payload.get("data"), list) else payload
+        if isinstance(item, dict):
+            if item.get("b64_json"):
+                return {"bytes": base64.b64decode(item["b64_json"]), "format": "png", "note": note}
+            if item.get("url"):
+                return {"url": item["url"], "format": "png", "note": note}
+        raise ProviderError("响应里没有图片：%s" % str(payload)[:300])
+
+
 REGISTRY = {
     "mock": MockProvider,
     "ark": ArkProvider,
@@ -504,6 +673,7 @@ REGISTRY = {
     "gemini": GeminiProvider,
     "comfyui": ComfyUIProvider,
     "template": TemplateProvider,
+    "custom": CustomProvider,
 }
 
 

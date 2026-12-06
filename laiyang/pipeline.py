@@ -92,13 +92,13 @@ SCENES = {
 
 # ---------------------------------------------------------------- 品类目录
 CATEGORIES = [
-    {"key": "ceramic", "label": "陶瓷瓷器", "subject": "白瓷山水纹杯",
+    {"key": "ceramic", "label": "陶瓷瓷器", "subject": "青花山水纹瓶",
      "scenes": ["ceramic_daily", "ceramic_macro", "ceramic_gift", "ceramic_trade"],
      "points": ["手工描金", "釉面通透", "山水意境", "大容量", "名家手作", "礼盒装"]},
     {"key": "apparel", "label": "服饰成衣", "subject": "亚麻连衣裙",
      "scenes": ["apparel_white", "apparel_street", "apparel_flat", "apparel_detail"],
      "points": ["面料垂坠", "版型显瘦", "复古印花", "多色可选", "做工细节", "四季可穿"]},
-    {"key": "tea", "label": "茶叶茶器", "subject": "单丛茶罐",
+    {"key": "tea", "label": "茶叶茶器", "subject": "单丛茶铁罐",
      "scenes": ["tea_table", "tea_mountain", "tea_cellar", "tea_gift"],
      "points": ["高山原料", "汤色明亮", "回甘持久", "耐泡度", "年份陈化", "礼盒装"]},
     {"key": "craft", "label": "文创设计", "subject": "广彩纹样杯垫",
@@ -183,7 +183,7 @@ BG_DIR = os.path.normpath(os.path.join(ROOT, "..", ".image_gen", "laiyang-teacup
 # 品类预设商品：每个品类 6 个，全部来自 assets/subjects/ 的透明 PNG。
 SUBJECT_LABELS = {
     # 陶瓷
-    "subj-ceramic": ("ceramic", "白瓷山水纹杯"),
+    "subj-ceramic": ("ceramic", "青花山水纹瓶"),
     "subj-ceramic-cup": ("ceramic", "青花山水杯"),
     "subj-ceramic-vase": ("ceramic", "青花缠枝莲梅瓶"),
     "subj-ceramic-plate": ("ceramic", "广彩花鸟盘"),

@@ -149,13 +149,16 @@ function renderCats() {
 }
 
 function pickCategory(key, silent) {
+  if (key === S.cat) return;
   S.cat = key;
   const c = curCat();
   if (!c) return;
   const subj = (c.subjects || [])[0];
   S.subject = subj ? subj.rel : null;
+  const hadPoints = S.sp.size > 0;
   S.sp.clear();
-  if (!silent) toast('已切到' + c.label + '，主体与卖点已同步');
+  // 卖点属于品类，换品类必须清空；但要讲清楚「刚才选的点没了」，否则像是 bug。
+  if (!silent) toast('已切到' + c.label + '，主体已换' + (hadPoints ? '；卖点按品类清空，可按 Ctrl+Z 撤销' : ''));
   renderCats();
   renderSubject();
   renderPoints();
@@ -173,8 +176,8 @@ function renderSubject() {
   $('#thumb').classList.toggle('empty', !subj);
   $('#subjectSize').textContent = subj ? subj.size[0] + '×' + subj.size[1] : '—';
   $('#cutHint').textContent = subj
-    ? '商品本体像素已锁定；后续只生成背景、光影与融合层。'
-    : '请先上传一张商品照并完成抠像。';
+    ? '主体作为第 1 张参考图送进模型；只有单张重出勾「像素锁定」时才改为背景合成。'
+    : '请先上传一张商品照；白底图会走快通道抠像。';
 }
 
 /* ---------------- 卖点 ---------------- */
@@ -866,49 +869,91 @@ function renderAudit(r) {
 // 刷新页面后工作台的选择与最近一单都还在；只存配置，不存密钥。
 const CACHE_KEY = 'laiyang.work.v1';
 const ORDER_KEY = ['laiyang','last','order','v1'].join('.');
+// 撤销只回滚「工作台选择」，不回滚视图和任务进度，否则按一次 Ctrl+Z 会莫名跳页。
+const UNDO_MAX = 40;
+const undoStack = [];
+let lastSnap = '';
+let undoing = false;
+
+function workSnapshot() {
+  return {
+    cat: S.cat, subject: S.subject, slots: [...S.slots], sp: [...S.sp],
+    motif: S.motif, motifPath: S.motifPath, light: S.light, camera: S.camera,
+    bg: S.bg, ratio: S.ratio, narrative: S.narrative, sku: S.sku,
+    userPrompt: S.userPrompt, slotRefs: S.slotRefs, cameraRefs: S.cameraRefs,
+    lightRefs: S.lightRefs, bgRefs: S.bgRefs, motifRefs: S.motifRefs,
+    extraRefs: S.extraRefs || [],
+  };
+}
 
 function saveCache() {
   try {
-    localStorage.setItem(CACHE_KEY, JSON.stringify({
-      cat: S.cat, subject: S.subject, slots: [...S.slots], sp: [...S.sp],
-      motif: S.motif, motifPath: S.motifPath, light: S.light, camera: S.camera,
-      bg: S.bg, ratio: S.ratio, narrative: S.narrative, sku: S.sku,
-      view: S.view || 'library',
-      userPrompt: S.userPrompt, slotRefs: S.slotRefs, cameraRefs: S.cameraRefs,
-      lightRefs: S.lightRefs, bgRefs: S.bgRefs, motifRefs: S.motifRefs,
-      extraRefs: S.extraRefs || [],
-    }));
+    const data = workSnapshot();
+    const str = JSON.stringify(data);
+    // 只有内容真的变了才进撤销栈：renderAll 会重复调用 saveCache，
+    // 若不去重，按一次撤销只能退回同一个状态。
+    if (!undoing && lastSnap && str !== lastSnap) {
+      undoStack.push(lastSnap);
+      if (undoStack.length > UNDO_MAX) undoStack.shift();
+    }
+    lastSnap = str;
+    data.view = S.view || 'library';
+    localStorage.setItem(CACHE_KEY, JSON.stringify(data));
+    const u = $('#btnUndo');
+    if (u) u.disabled = !undoStack.length;
   } catch (_) {}
+}
+
+// 把一份快照写回工作台。撤销和刷新恢复共用，避免两套逻辑走偏。
+function applySnapshot(c, opt = {}) {
+  if (!c) return false;
+  const cats = ((S.state || {}).categories || []).map(x => x.key);
+  if (c.cat && cats.includes(c.cat)) S.cat = c.cat;
+  if (typeof c.subject === 'string') S.subject = c.subject || null;
+  // 缓存里的主体可能已被删掉 / 是旧路径；回退到该品类第一个预设主体，
+  // 否则刷新后工作台是一张「未选择商品」的空壳。
+  if (!curSubject()) {
+    const first = (curCat()?.subjects || [])[0];
+    S.subject = first ? first.rel : null;
+  }
+  // 刷新恢复时忽略空构图（避免停在「0 张可发」的死状态）；
+  // 撤销时必须尊重空构图，否则用户清空后撤不回去。
+  if (Array.isArray(c.slots) && (!opt.keepSlotsIfEmpty || c.slots.length)) {
+    S.slots = new Set(c.slots);
+  }
+  if (Array.isArray(c.sp)) S.sp = new Set(c.sp);
+  ['motif', 'motifPath', 'light', 'camera', 'bg', 'ratio', 'narrative', 'sku', 'userPrompt']
+    .forEach(k => { if (typeof c[k] === 'string') S[k] = c[k]; });
+  ['slotRefs', 'cameraRefs', 'lightRefs', 'bgRefs', 'motifRefs']
+    .forEach(k => { if (c[k] && typeof c[k] === 'object') S[k] = c[k]; });
+  if (Array.isArray(c.extraRefs)) {
+    // 只恢复文件还在的参考图，避免刷新后出现一堆空白节点。
+    S.extraRefs = c.extraRefs.filter(r => r && r.rel && r.id);
+  }
+  return true;
 }
 
 function loadCache() {
   try {
     const c = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null');
     if (!c) return false;
-    const cats = ((S.state || {}).categories || []).map(x => x.key);
-    if (c.cat && cats.includes(c.cat)) S.cat = c.cat;
-    if (typeof c.subject === 'string') S.subject = c.subject || null;
-    // 缓存里的主体可能已被删掉 / 是旧路径；回退到该品类第一个预设主体，
-    // 否则刷新后工作台是一张「未选择商品」的空壳。
-    if (!curSubject()) {
-      const first = (curCat()?.subjects || [])[0];
-      S.subject = first ? first.rel : null;
-    }
-    // 空数组不算「有效缓存」：用户清空构图后刷新，回到默认 6 张，
-    // 否则工作台会停在「0 张可发」的死状态。
-    if (Array.isArray(c.slots) && c.slots.length) S.slots = new Set(c.slots);
-    if (Array.isArray(c.sp)) S.sp = new Set(c.sp);
+    applySnapshot(c, { keepSlotsIfEmpty: true });
     if (typeof c.view === 'string') S.view = c.view;
-    ['motif', 'motifPath', 'light', 'camera', 'bg', 'ratio', 'narrative', 'sku', 'userPrompt']
-      .forEach(k => { if (typeof c[k] === 'string') S[k] = c[k]; });
-    ['slotRefs', 'cameraRefs', 'lightRefs', 'bgRefs', 'motifRefs']
-      .forEach(k => { if (c[k] && typeof c[k] === 'object') S[k] = c[k]; });
-    if (Array.isArray(c.extraRefs)) {
-      // 只恢复文件还在的参考图，避免刷新后出现一堆空白节点。
-      S.extraRefs = c.extraRefs.filter(r => r && r.rel && r.id);
-    }
     return true;
   } catch (_) { return false; }
+}
+
+function undoWork() {
+  if (!undoStack.length) return toast('没有可撤销的操作', 'warn');
+  const prev = JSON.parse(undoStack.pop());
+  undoing = true;
+  try {
+    applySnapshot(prev);
+    renderAll();
+  } finally {
+    undoing = false;
+  }
+  toast('已撤销上一步');
 }
 
 function saveLastOrder(r) {
@@ -929,6 +974,7 @@ function setJobUI(job) {
   $('#jobStep').textContent = job.state === 'error' ? (job.error || '失败') : (job.label || '生成中');
   $('#jobTitle').textContent = job.state === 'done' ? '出图完成'
     : job.state === 'error' ? '出图失败' : '正在出图';
+  showJobError(job.state === 'error' ? (job.error || '未知错误') : '');
   $('#jobPill').classList.toggle('done', job.state === 'done');
   // 注意：这里会整体重写 pill 的内容，里面的 #jobPillPct 节点随之重建，
   // 所以不要再单独去取 #jobPillPct 赋值（第二次轮询会拿到 null）。
@@ -946,6 +992,15 @@ function resetJob() {
   box.classList.remove('on', 'done', 'min');
   $('#jobPill').classList.remove('on');
   $('#jobThumbs').innerHTML = '';
+  showJobError('');
+}
+
+// 失败原因常常很长（上游 JSON），一行截断没法排查；这里整段给出来并可复制。
+function showJobError(msg) {
+  const box = $('#jobErr');
+  if (!box) return;
+  box.classList.toggle('on', !!msg);
+  $('#jobErrText').textContent = msg || '';
 }
 
 async function pollJob(id) {
@@ -1046,6 +1101,7 @@ async function placeOrder() {
   } catch (e) {
     $('#status').className = 'status err';
     $('#status').textContent = '提交失败：' + e.message;
+    showJobError(e.message);
     boxDone(false);
     setBusy(false);
   }
@@ -1100,7 +1156,13 @@ function renderHistory(current) {
   if (current?.id && !list.some(o => o.id === current.id)) list.unshift(current);
   const withItems = list.filter(o => (o.items || []).length);
   if (!withItems.length) {
-    box.innerHTML = '';
+    // 空状态要告诉用户下一步做什么，不要留一块白。
+    box.innerHTML = `<div class="hist-empty">
+      <b>还没有成套样张</b>
+      <span>回工作台选好主体与构图，点「发样」；出过的每一单都会按来样单分组留在这里。</span>
+      <button class="tbtn" data-gowork>去工作台</button>
+    </div>`;
+    box.querySelector('[data-gowork]').onclick = () => setView('work');
     return;
   }
   box.innerHTML = withItems.map(o => `
@@ -1186,7 +1248,12 @@ function renderOrders() {
       <span class="oi-top"><b>${esc(o.sku)}</b><small>${esc(o.time)}</small></span>
       <span class="oi-sub">${esc(o.narrative_label || o.narrative)} · ${n} 张 · ${esc(o.category)}</span>
     </button>`;
-  }).join('') : '<div class="pv-empty">还没有来样单</div>';
+  }).join('') : `<div class="hist-empty wide">
+      <b>还没有来样单</b>
+      <span>每发一次样，就会存成一单：主体、卖点、机位、光位、纹样都能原样载入继续改。</span>
+      <button class="tbtn" data-gowork>去工作台发第一单</button>
+    </div>`;
+  $$('#orderList [data-gowork]').forEach(b => b.onclick = () => setView('work'));
   $$('#orderList .order-item').forEach(b => b.onclick = () => openOrder(b.dataset.id));
 }
 
@@ -1227,8 +1294,8 @@ const PRESETS = [
     base: 'https://generativelanguage.googleapis.com/v1beta',
     model: 'gemini-2.5-flash-image',
     models: ['gemini-2.5-flash-image', 'gemini-3-pro-image-preview'] },
-  { id: 'local_comfy', type: 'comfyui', label: '本机 ComfyUI', desc: '本地工作流',
-    base: 'http://127.0.0.1:8188', model: '', models: [] },
+  { id: 'custom', type: 'custom', label: '自定义服务', desc: '中转站 / 自建网关 / 本地，自选协议',
+    base: '', model: '', models: [] },
 ];
 
 let setCfg = null;
@@ -1255,7 +1322,32 @@ function applyPreset() {
   $('#cfgKey').value = '';
   $('#cfgKey').placeholder = cur.has_key ? '已保存（留空则不修改）' : '粘贴你的密钥';
   $('#cfgModels').innerHTML = (p.models || []).map(m => `<option value="${esc(m)}">`).join('');
+  // 自定义服务：多一层协议选择，raw 协议还要填完整 URL 与请求体模板。
+  const isCustom = p.type === 'custom';
+  $('#fldProto').style.display = isCustom ? '' : 'none';
+  $('#cfgProto').value = cur.protocol || 'openai';
+  $('#cfgUrl').value = cur.url || '';
+  $('#cfgBody').value = cur.body || '';
+  $('#cfgResultPath').value = cur.result_path || 'data.0.b64_json';
+  syncCustomFields();
   setMsg('');
+}
+
+// 按协议切换可见字段：raw 用 url + body，其它用 base_url + model。
+function syncCustomFields() {
+  const isCustom = PRESETS.find(x => x.id === setPid)?.type === 'custom';
+  if (!isCustom) {
+    $('#fldUrl').style.display = 'none';
+    $('#fldRaw').style.display = 'none';
+    return;
+  }
+  const proto = $('#cfgProto').value;
+  const raw = proto === 'raw';
+  $('#fldUrl').style.display = raw ? '' : 'none';
+  $('#fldRaw').style.display = raw ? '' : 'none';
+  // raw 协议不需要 base_url，避免用户以为两个都要填。
+  $('#cfgBase').closest('.fld').style.display = raw ? 'none' : '';
+  $('#cfgModel').closest('.fld').style.display = raw ? 'none' : '';
 }
 
 function setMsg(text, kind = '') {
@@ -1286,6 +1378,19 @@ function collectProvider() {
     base_url: $('#cfgBase').value.trim(),
     model: $('#cfgModel').value.trim(),
   });
+  if (p.type === 'custom') {
+    item.protocol = $('#cfgProto').value;
+    if (item.protocol === 'raw') {
+      item.url = $('#cfgUrl').value.trim();
+      item.body = $('#cfgBody').value.trim();
+      item.result_path = $('#cfgResultPath').value.trim() || 'data.0.b64_json';
+    } else {
+      item.url = '';
+      item.body = '';
+      delete item.result_path;
+      item.response_format = item.protocol === 'ark' ? 'url' : 'b64_json';
+    }
+  }
   delete item.has_key;
   const key = $('#cfgKey').value.trim();
   if (key) item.api_key = key;
@@ -1302,8 +1407,17 @@ function collectProvider() {
 
 async function saveSettings() {
   const item = collectProvider();
-  if (!item.base_url || !item.model) return setMsg('地址和模型名都要填', 'err');
-  if (!item.api_key && !(setCfg?.providers?.[setPid] || {}).has_key) {
+  // 自定义 raw 协议只认 url；其它类型必须填 base_url + model。
+  const isRaw = item.type === 'custom' && item.protocol === 'raw';
+  if (isRaw) {
+    if (!item.url) return setMsg('完全自定义协议需要填完整请求 URL', 'err');
+    if (!item.body) return setMsg('完全自定义协议需要填请求体模板', 'err');
+  } else if (!item.base_url || !item.model) {
+    return setMsg('地址和模型名都要填', 'err');
+  }
+  // 本地 / 自建网关常常不校验密钥；自定义服务允许留空，其它服务商仍然要求填。
+  const keyOptional = item.type === 'custom';
+  if (!keyOptional && !item.api_key && !(setCfg?.providers?.[setPid] || {}).has_key) {
     return setMsg('还要填 API Key', 'err');
   }
   try {
@@ -1319,8 +1433,13 @@ async function saveSettings() {
 
 async function testConnection() {
   const item = collectProvider();
-  if (!item.base_url || !item.model) return setMsg('地址和模型名都要填', 'err');
-  if (!item.api_key && !(setCfg?.providers?.[setPid] || {}).has_key) {
+  const isRaw = item.type === 'custom' && item.protocol === 'raw';
+  if (isRaw) {
+    if (!item.url) return setMsg('完全自定义协议需要填完整请求 URL', 'err');
+  } else if (!item.base_url || !item.model) {
+    return setMsg('地址和模型名都要填', 'err');
+  }
+  if (item.type !== 'custom' && !item.api_key && !(setCfg?.providers?.[setPid] || {}).has_key) {
     return setMsg('还要填 API Key', 'err');
   }
   setMsg('测试中…');
@@ -1404,6 +1523,7 @@ function bind() {
     if (el) el.onclick = fn;
   };
   $('#btnOrder').onclick = placeOrder;
+  on('#btnUndo', undoWork);
   on('#btnExport', exportZip);
   on('#btnExport2', exportZip);
   on('#btnExport3', exportZip);
@@ -1418,6 +1538,9 @@ function bind() {
     i.type = show ? 'text' : 'password';
     $('#cfgEye').textContent = show ? '隐藏' : '显示';
   });
+  // select 要监听 change，不是 click。
+  const protoSel = $('#cfgProto');
+  if (protoSel) protoSel.onchange = () => syncCustomFields();
   on('#btnCloseModal', () => $('#modal').classList.remove('on'));
   $('#modal').onclick = e => { if (e.target.id === 'modal') $('#modal').classList.remove('on'); };
   $('#provider').onchange = e => { S.provider = e.target.value; };
@@ -1448,6 +1571,23 @@ function bind() {
     $('#galleryWrap').classList.add('on');
     toast('已切到图集，整页图集在顶部「图集」');
   });
+  on('#jobErrCopy', async () => {
+    const text = $('#jobErrText').textContent || '';
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      toast('失败原因已复制');
+    } catch (_) {
+      // 无 HTTPS / 无权限时退化成手动选中，至少能 Ctrl+C。
+      const r = document.createRange();
+      r.selectNodeContents($('#jobErrText'));
+      const sel = getSelection();
+      sel.removeAllRanges();
+      sel.addRange(r);
+      toast('已选中文字，按 Ctrl+C 复制', 'warn');
+    }
+  });
+  bindShortcuts();
   on('#btnUploadAct', () => $('#fileInput').click());
   $('#fileInput').onchange = upload;
   $('#refInput').onchange = uploadRefs;
@@ -1657,6 +1797,33 @@ async function uploadRef(file, kind) {
 function initDrag() {
   $$('.node').forEach(el => {
     el.addEventListener('pointerdown', e => startNodeDrag(e, el));
+  });
+}
+
+// 键盘快捷键：只在非输入态生效，避免把用户正在打的字吞掉。
+function bindShortcuts() {
+  window.addEventListener('keydown', e => {
+    const t = e.target;
+    const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA'
+      || t.tagName === 'SELECT' || t.isContentEditable);
+    const mod = e.ctrlKey || e.metaKey;
+    if (!mod) {
+      if (e.key === 'Escape') {
+        $('#modal').classList.remove('on');
+        closePicker();
+        $('#addMenu')?.classList.remove('on');
+      }
+      return;
+    }
+    if (e.key.toLowerCase() === 'z' && !typing) {
+      e.preventDefault();
+      undoWork();
+    } else if (e.key.toLowerCase() === 's') {
+      // 浏览器默认 Ctrl+S 是「保存网页」，这里改成明确反馈：选择已自动保存。
+      e.preventDefault();
+      saveCache();
+      toast('当前选择已保存在本机浏览器');
+    }
   });
 }
 

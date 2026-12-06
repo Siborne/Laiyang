@@ -132,9 +132,20 @@ python tools/gen_presets.py --only bg camera
 
 **Gemini**（`gemini`）：`generateContent`，参考图以 `inlineData` 传入，最多 6 张。
 
-**ComfyUI**（`comfyui`）：导出 API 格式 workflow，用占位符 `{{PROMPT}}`、`{{NEGATIVE}}`、`{{IMAGE}}`、`{{REF_1}}…`。
+**自定义服务**（`custom`）：设置页选「自定义服务」，再选一种协议。适合中转站、自建网关、本机服务，
+地址 / 密钥 / 模型都由使用者自己填，仓库里不带任何 key。
 
-**自定义 HTTP**（`template`）：body 模板支持 `{prompt}`、`{size}`、`{negative}`、`{ref_images}`（data URL 数组）。
+| 协议 | 请求 | 适用 |
+|------|------|------|
+| `openai` | 文生图 `POST {base_url}/images/generations`；图生图 `POST {base_url}/images/edits`（multipart，`image[]`） | new-api / one-api 等 OpenAI 兼容中转 |
+| `ark` | `POST {base_url}/images/generations`，`image` 放 data URL 数组 | 方舟协议的自建网关 |
+| `raw` | 自己填完整 `url` + `body` 模板，`result_path` 指定取图路径 | 字段名完全不同的服务 |
+
+`raw` 的模板占位符：`{prompt}`、`{negative}` 按 JSON 字符串内容替换（自动转义引号与换行），
+`{size}` 原样替换，`{ref_images}` 替换成 data URL 数组。模板拼完不是合法 JSON 会直接报错，不会把坏请求发出去。
+
+> 旧的 `comfyui` / `template` 适配器仍在 `REGISTRY` 里可用，但设置页不再暴露；
+> 需要 ComfyUI 的用户用 `custom` + `raw` 填 `/prompt` 即可。
 
 ## 目录
 
@@ -144,7 +155,7 @@ laiyang/
   pipeline.py      场景库、抠像、合成、校验
   figures.py       图位、画幅、机位、光位、叙事
   presets.py       图位/机位/光位/纹样预设图生成
-  providers.py     多后端：mock / ark / openai_compat / gemini / comfyui / template
+  providers.py     多后端：mock / ark / openai_compat / gemini / custom
   trust.py         诚信校验与卖点冲突
   tools/           gen_presets.py：用 Seedream 批量生成素材库预设图
   web/             前端（index.html + app.js + style.css）
@@ -158,6 +169,9 @@ laiyang/
 cd laiyang
 python -m unittest discover -s tests -v
 ```
+
+测试会把出图与来样单写到 `LAIYANG_DATA_DIR` 指定的临时目录（默认不设，仍落 `laiyang/out` 与
+`laiyang/orders`），跑测试不会污染你自己的图集。
 
 ## 说明
 

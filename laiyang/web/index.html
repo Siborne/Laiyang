@@ -78,7 +78,7 @@
           </div>
           <button class="mini" id="btnPickSubject" title="从素材库选择">选择</button>
         </div>
-        <p class="hint" id="cutHint">商品本体像素被锁定，此后只生成背景与光影。</p>
+        <p class="hint" id="cutHint">商品主体作为第 1 张参考图进入模型；单张重出可勾「像素锁定」改为只生成背景。</p>
         <div class="mini-kv"><span>主体尺寸</span><b id="subjectSize">—</b></div>
       </section>
 
@@ -88,7 +88,7 @@
           <button class="g-act" id="spClear">清空</button>
         </div>
         <div class="chips" id="spChips"></div>
-        <p class="hint">建议 3–5 个。卖点会进入背景提示词，并触发诚信校验。</p>
+        <p class="hint">建议 3–5 个。卖点会写进提示词，并触发诚信校验。</p>
       </section>
 
       <section class="group">
@@ -131,6 +131,7 @@
         </div>
         <span class="c-hint">节点可自由拖动 · 参考图可上传 · 删节点即移除该参考</span>
         <div class="c-tools">
+          <button class="tbtn" id="btnUndo" title="撤销上一步（Ctrl / ⌘ + Z）" disabled>撤销</button>
           <button class="tbtn" id="btnExport">整包导出</button>
           <button class="tbtn" id="btnFocus">专注</button>
         </div>
@@ -166,6 +167,11 @@
           </div>
           <div class="job-bar"><i id="jobBar"></i></div>
           <div class="job-sub"><span id="jobStep">准备中</span><b id="jobCount">0 / 0</b></div>
+          <!-- 失败原因要能整段复制去搜，别只显示一行被截断的文案 -->
+          <div class="job-err" id="jobErr">
+            <div class="job-err-h"><span>失败原因</span><button class="mini" id="jobErrCopy">复制</button></div>
+            <pre id="jobErrText"></pre>
+          </div>
           <div class="job-done" id="jobDone">
             <div class="job-thumbs" id="jobThumbs"></div>
             <div class="job-act">
@@ -506,9 +512,21 @@
       <div class="prov" id="provPick"></div>
 
       <div class="set-sec">连接</div>
+      <label class="fld" id="fldProto" style="display:none">
+        <span>接口协议</span>
+        <select id="cfgProto">
+          <option value="openai">OpenAI 兼容（/images/generations + /images/edits）</option>
+          <option value="ark">火山方舟（/images/generations，image 数组）</option>
+          <option value="raw">完全自定义（自己填 URL 与请求体模板）</option>
+        </select>
+      </label>
       <label class="fld">
         <span>模型地址 Base URL</span>
         <input id="cfgBase" spellcheck="false" autocomplete="off" placeholder="https://ark.cn-beijing.volces.com/api/v3">
+      </label>
+      <label class="fld" id="fldUrl" style="display:none">
+        <span>完整请求 URL</span>
+        <input id="cfgUrl" spellcheck="false" autocomplete="off" placeholder="https://your-gateway.com/v1/images/generations">
       </label>
       <label class="fld">
         <span>API Key</span>
@@ -522,6 +540,16 @@
         <input id="cfgModel" spellcheck="false" autocomplete="off" list="cfgModels" placeholder="doubao-seedream-5-0-flash-260915">
         <datalist id="cfgModels"></datalist>
       </label>
+      <div id="fldRaw" style="display:none">
+        <label class="fld">
+          <span>请求体模板（JSON，支持 {prompt} {size} {negative} {ref_images}）</span>
+          <textarea id="cfgBody" spellcheck="false" placeholder='{"model":"your-model","prompt":"{prompt}","size":"{size}","image":{ref_images}}'></textarea>
+        </label>
+        <label class="fld">
+          <span>从响应里取图片的路径</span>
+          <input id="cfgResultPath" spellcheck="false" placeholder="data.0.b64_json">
+        </label>
+      </div>
       <p class="set-note">密钥只写到本机 <code>laiyang/config.json</code>，不会上传到任何服务器。公共电脑用完请点「清除密钥」。</p>
       <p class="set-msg" id="cfgMsg" aria-live="polite"></p>
     </div>

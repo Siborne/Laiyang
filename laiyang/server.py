@@ -37,8 +37,11 @@ import trust
 ROOT = os.path.dirname(os.path.abspath(__file__))
 WORK = os.path.dirname(ROOT)
 WEB = os.path.join(ROOT, "web")
-OUT = os.path.join(ROOT, "out")
-ORDERS = os.path.join(ROOT, "orders")
+# 测试必须能把产物写到临时目录，否则每跑一次 unittest 就往用户的图集里塞十几单。
+# 正常启动不设这个变量，仍然落在 laiyang/out 与 laiyang/orders。
+_DATA = os.environ.get("LAIYANG_DATA_DIR") or ROOT
+OUT = os.path.join(_DATA, "out")
+ORDERS = os.path.join(_DATA, "orders")
 EXPORTS = os.path.join(OUT, "exports")
 UPLOADS = os.path.join(OUT, "uploads")
 DEMO_PRODUCT = os.path.join(WORK, "object-extraction-result", "4ba08ef29e2d4072b105de5aa23db192.png")
@@ -54,7 +57,17 @@ except Exception:
 
 def _safe(rel):
     p = os.path.normpath(os.path.join(WORK, rel.replace("\\", "/")))
-    return p if p.startswith(WORK) else None
+    # 数据目录可能被 LAIYANG_DATA_DIR 指到别的盘（测试就是这么做的），
+    # 那种情况下 rel 是绝对路径，只要落在 OUT 里同样放行。
+    # 必须带分隔符比较，否则 out2/ 会被误判成 out/ 的子目录。
+    for base in (WORK, OUT):
+        if p == base or p.startswith(base + os.sep):
+            # 聊天记录、会话快照、本机密钥不属于「图片素材」，不通过 /api/img 暴露。
+            relp = os.path.relpath(p, WORK).replace("\\", "/")
+            if relp == "laiyang/config.json" or relp.startswith(("reference/", ".dumate/")):
+                return None
+            return p
+    return None
 
 
 def _download(url):
@@ -73,7 +86,22 @@ def _resolve(rel):
 
 
 def _url_for(path):
-    return "/api/img?p=" + urllib.parse.quote(os.path.relpath(path, WORK).replace("\\", "/"))
+    try:
+        rel = os.path.relpath(path, WORK)
+    except ValueError:
+        # Windows 跨盘没有相对路径，退回绝对路径，由 _safe 校验是否在 OUT 内。
+        rel = os.path.abspath(path)
+    return "/api/img?p=" + urllib.parse.quote(rel.replace("\\", "/"))
+
+
+def _rel_for(path):
+    """对外返回的路径：优先相对 WORK，跨盘时退回绝对路径。"""
+    if not path:
+        return ""
+    try:
+        return os.path.relpath(path, WORK).replace("\\", "/")
+    except ValueError:
+        return os.path.abspath(path).replace("\\", "/")
 
 
 def _fit_canvas(raw, size):
@@ -604,7 +632,7 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 return self._send(400, {"error": "纹样不是有效图片"})
             return self._send(200, {"ok": True, "path": fp,
-                                    "url": "/api/img?p=" + urllib.parse.quote(os.path.relpath(fp, WORK).replace("\\", "/"))})
+                                    "url": _url_for(fp)})
 
         if u.path == "/api/cutout":
             b64 = data.get("image") or ""
@@ -645,7 +673,7 @@ class Handler(BaseHTTPRequestHandler):
             fp = os.path.join(UPLOADS, name)
             with open(fp, "wb") as f:
                 f.write(raw)
-            return self._send(200, {"ok": True, "path": fp, "rel": os.path.relpath(fp, WORK).replace("\\", "/"),
+            return self._send(200, {"ok": True, "path": fp, "rel": _rel_for(fp),
                                     "url": _url_for(fp)})
 
         if u.path == "/api/audit":
@@ -707,12 +735,22 @@ class Handler(BaseHTTPRequestHandler):
                 if saved.get("base_url", "").rstrip("/") == base and saved.get("model") == model:
                     key = saved.get("api_key") or ""
                     break
+        # 自定义 raw 协议没有 base_url / model，只认完整 URL。
+        is_raw = ptype == "custom" and (item.get("protocol") or "openai") == "raw"
+        if is_raw:
+            if not (item.get("url") or "").strip():
+                return self._send(400, {"ok": False, "error": "完全自定义协议需要填完整请求 URL"})
+            return self._send(200, {"ok": True,
+                                    "message": "该协议不走预检，保存后直接发样即可"})
         if not base or not key or not model:
-            return self._send(400, {"ok": False, "error": "地址、密钥、模型名都要填"})
+            # 自定义服务的本机 / 内网网关常常不校验密钥，允许空 key 预检。
+            if not (base and model) or (ptype != "custom" and not key):
+                return self._send(400, {"ok": False, "error": "地址、密钥、模型名都要填"})
         try:
-            if ptype == "ark":
+            if ptype == "ark" or (ptype == "custom" and item.get("protocol") == "ark"):
                 url = base + "/models"
-                req = urllib.request.Request(url, headers={"Authorization": "Bearer " + key})
+                hdrs = {"Authorization": "Bearer " + key} if key else {}
+                req = urllib.request.Request(url, headers=hdrs)
                 with urllib.request.urlopen(req, timeout=20) as r:
                     payload = json.loads(r.read().decode("utf-8"))
                 ids = [m.get("id") or m.get("name") for m in (payload.get("data") or [])]
@@ -720,9 +758,10 @@ class Handler(BaseHTTPRequestHandler):
                 msg = "连接成功" + ("，模型可用" if hit else
                                    "，但模型列表里没找到该名字（火山方舟可能不列出，可直接保存后试发样）")
                 return self._send(200, {"ok": True, "message": msg, "models": ids[:40]})
-            if ptype in ("openai_compat", "gemini"):
+            if ptype in ("openai_compat", "gemini", "custom"):
                 url = base + "/models" if ptype == "openai_compat" else base + "/models"
-                req = urllib.request.Request(url, headers={"Authorization": "Bearer " + key})
+                hdrs = {"Authorization": "Bearer " + key} if key else {}
+                req = urllib.request.Request(url, headers=hdrs)
                 with urllib.request.urlopen(req, timeout=20) as r:
                     payload = json.loads(r.read().decode("utf-8"))
                 ids = [m.get("id") or m.get("name") for m in (payload.get("data") or [])]
@@ -928,7 +967,7 @@ class Handler(BaseHTTPRequestHandler):
             "camera": camera,
             "light": light, "ratio": ratio or "1:1",
             "bg": bg,
-            "subject_path": os.path.relpath(product, WORK).replace("\\", "/") if product else "",
+            "subject_path": _rel_for(product),
             "motif_name": data.get("motif_name") or "",
             "motif_path": data.get("motif_path") or "",
             "slot_refs": data.get("slot_refs") or {},
