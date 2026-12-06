@@ -78,7 +78,7 @@
           </div>
           <button class="mini" id="btnPickSubject" title="从素材库选择">选择</button>
         </div>
-        <p class="hint" id="cutHint">商品主体作为第 1 张参考图进入模型；单张重出可勾「像素锁定」改为只生成背景。</p>
+        <p class="hint" id="cutHint">商品主体作为第 1 张参考图进入模型，背景、机位、光位、纹样都交给生成模型重画。</p>
         <div class="mini-kv"><span>主体尺寸</span><b id="subjectSize">—</b></div>
       </section>
 
@@ -117,6 +117,16 @@
         <div class="g-head"><span class="g-no">06</span><span class="g-title">补充要求</span></div>
         <textarea id="userPrompt" maxlength="300" placeholder="例：整体再亮一点；台面换成浅灰水泥；加一点晨雾"></textarea>
         <div class="counter"><span id="promptCount">0</span>/300</div>
+      </section>
+
+      <!-- 提示词预览：把这次真正发给模型的话摊开，可改、可恢复 -->
+      <section class="group">
+        <div class="g-head">
+          <span class="g-no">07</span><span class="g-title">提示词</span>
+          <button class="g-act" id="btnPromptView">查看</button>
+        </div>
+        <p class="hint" id="motifHint" style="margin:0 13px 10px">纹样会印在商品表面，不是背景贴图。</p>
+        <div class="pv-box" id="promptBox"></div>
       </section>
     </aside>
 

@@ -150,7 +150,7 @@ REF_ROLE_TEXT = {
     "camera": "机位参考：只决定拍摄角度与透视，构图与背景仍按构图参考与背景要求",
     "light": "光位参考：只决定光源方向、软硬与色温，光影关系照它来",
     "background": "背景空镜：直接作为环境与台面，不要在里面再放商品",
-    "motif": "纹样母题：只作为背景纹理出现，不要覆盖商品本体",
+    "motif": "纹样母题：作为商品表面的真实材质花纹，顺着器型 / 布面走，与商品是一体，不是贴图",
     "scene": "场景模板：提供环境气质，商品与光影仍按前面几条",
     "extra": "补充参考：用户自己上传的图。若它与商品主体相像，就按它校准器型与纹样；否则只作风格、道具或氛围参考",
 }
@@ -172,6 +172,59 @@ def _ref_guide(refs):
             "严格遵守每张参考图的职责边界；参考图里出现的文字、箭头、标注一律不要照抄。"
             "背景保持简洁，不要出现商品的重影、倒影分身或第二个商品。"
             % (len(refs), "；\n".join(lines)))
+
+
+def build_prompt(data, slot, category, light):
+    """拼一张图的提示词。预览接口和真实发样共用这一份，避免「看到的」和「发出的」不一致。
+
+    返回 (prompt, scene, warning)。warning 非空表示需要用户先确认（例如农产品套纹样）。
+    """
+    scene = figures.slot_scene_key(category, slot) or "%s_daily" % category
+    cfg = pipeline.SCENES.get(scene)
+    if not cfg:
+        raise RuntimeError("未知场景：%s" % scene)
+    sp = [s for s in (data.get("selling_points") or []) if s]
+    narrative = data.get("narrative") or "standard"
+    camera = data.get("camera") or "front"
+    if slot == "detail" and camera == "front":
+        # 细节图默认就该是微距；用户显式选了别的机位才覆盖。
+        camera = "macro"
+    bg_key = data.get("bg") or ""
+    bg_cfg = pipeline.BACKGROUNDS.get(bg_key) or {}
+    if bg_cfg:
+        # 用户选了背景：环境描述以背景库为准，场景只提供品类语义。
+        base = "电商商品摄影背景。%s" % bg_cfg["suffix"]
+        # 背景已经决定了机位与光位，这里只保留品类气质，不再叠加场景环境描述。
+        prompt = base + figures.slot_prompt(slot, light, narrative=narrative,
+                                            camera=camera, scene_suffix=False)
+    else:
+        # 场景表里的底稿是按「空背景」写的（给像素锁定用）。图生图要画商品，
+        # 直接拼会把「画面中没有任何物体」带进去，和后面的构图要求打架。
+        base = cfg["prompt"]
+        if "画面中没有任何物体" in base:
+            head = base.split("画面中没有任何物体")[0]
+            # 去掉为「纯背景」准备的落位 / 空置措辞，只保留环境，
+            # 商品落位交给后面的构图要求，避免两句话互相打架。
+            for phrase in ("，台面中央偏下留出干净空置区域",
+                           "，中央区域空置",
+                           "，画面中央留出大片干净空位用于商品"):
+                head = head.replace(phrase, "")
+            base = head.rstrip("。，") + "。"
+        prompt = base + figures.slot_prompt(slot, light, narrative=narrative,
+                                            camera=camera)
+    if sp:
+        prompt += "卖点侧重：%s，画面需呼应这些卖点。" % "、".join(sp)
+    motif_name = (data.get("motif_name") or "").strip()
+    warning = ""
+    if motif_name:
+        # 纹样是商品表面的花纹，不是背景贴图。
+        motif_txt, warning = figures.motif_prompt(
+            category, motif_name, bool(data.get("motif_confirmed")))
+        prompt += motif_txt
+    user_prompt = (data.get("user_prompt") or "").strip()
+    if user_prompt:
+        prompt += "补充要求：" + user_prompt[:600]
+    return prompt, scene, warning
 
 
 def _ref_set(data, slot):
@@ -210,7 +263,10 @@ def _ref_set(data, slot):
     r = _read_ref(bg_refs.get(bg) or (_preset_rel("bg-" + bg) if bg else ""), "background", "背景空镜")
     if r:
         refs.append(r)
+    # 纹样是商品表面的花纹：把纹样图作为参考送进模型，让它画在器表 / 布面上。
     motif_path = data.get("motif_path") or motif_refs.get(data.get("motif_name") or "")
+    if not motif_path and data.get("motif_name"):
+        motif_path = _preset_rel("motif-" + data["motif_name"].replace(" ", ""))
     if motif_path:
         r = _read_ref(motif_path, "motif", "纹样母题")
         if r:
@@ -320,7 +376,8 @@ def _has_ref_image(data, slot):
     """
     if data.get("subject_path") or data.get("product_path"):
         return True
-    if data.get("motif_path") or data.get("scene_ref"):
+    # 只选了母题名（没上传图）也算有参考：服务端会取对应的预设纹样图。
+    if data.get("motif_path") or data.get("motif_name") or data.get("scene_ref"):
         return True
     if (data.get("slot_refs") or {}).get(slot):
         return True
@@ -328,6 +385,25 @@ def _has_ref_image(data, slot):
         if (data.get(key) or {}).get(data.get("camera") if key == "camera_refs" else data.get("light")):
             return True
     return bool(data.get("extra_refs"))
+
+
+def decide_mode(provider, has_user_image, force_lock=False):
+    """决定这一张走文生图、图生图还是像素锁定。
+
+    单独抽出来是为了能直接测：真实后端不支持图生图时必须报错，
+    不能偷偷退回图层合成——用户要的是全 AI 生图链路。
+    """
+    caps = getattr(provider, "capabilities", ("text2img",))
+    if force_lock or getattr(provider, "type", "") == "mock":
+        return "lock"
+    if not has_user_image:
+        return "t2i"
+    if "img2img" in caps:
+        return "i2i"
+    raise RuntimeError(
+        "当前生图后端（%s）不支持图生图 / 多参考图，本次有商品或参考图无法送进模型。"
+        "请换用支持图生图的后端（如 Seedream / OpenAI 兼容 / Gemini），"
+        "或在设置里改用自定义协议。" % getattr(provider, "type", "unknown"))
 
 
 def _save_order(record):
@@ -688,6 +764,35 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/test":
             return self._handle_test(data)
 
+        if u.path == "/api/prompt":
+            # 让用户看到「这次到底发了什么」：每张图的完整提示词 + 纹样落位说明。
+            category = data.get("category") or "ceramic"
+            light = data.get("light") or "natural"
+            slots = data.get("slots") or figures.DEFAULT_SLOTS
+            # 预览里也要能看到参考图，否则用户只能读文字猜「到底喂了什么图」。
+            data = dict(data)
+            data.setdefault("category", category)
+            out = []
+            for slot in slots:
+                if slot not in figures.SLOTS:
+                    continue
+                try:
+                    prompt, scene, warning = build_prompt(data, slot, category, light)
+                except Exception as e:
+                    out.append({"slot": slot, "label": figures.SLOTS[slot]["label"],
+                                "error": str(e)})
+                    continue
+                refs = [{"role": r["role"], "label": r["label"],
+                         "role_text": REF_ROLE_TEXT.get(r["role"], ""),
+                         "url": _url_for(_resolve(r["path"]))}
+                        for r in _ref_set(data, slot) if r.get("path")]
+                out.append({"slot": slot, "label": figures.SLOTS[slot]["label"],
+                            "scene": scene, "prompt": prompt, "warning": warning,
+                            "refs": refs})
+            surface = figures.MOTIF_SURFACE.get(category) or figures.MOTIF_SURFACE["ceramic"]
+            return self._send(200, {"items": out, "motif_surface": surface,
+                                    "motif_name": data.get("motif_name") or ""})
+
         if u.path == "/api/order":
             try:
                 return self._send(200, self._run_order(data))
@@ -787,50 +892,21 @@ class Handler(BaseHTTPRequestHandler):
         这不是给用户选的模式，而是重出时的修复手段——图生图把商品画歪了，
         用它可以拿回 100% 保真的版本。mock 后端没有真实生成能力，一律走这条路。
         """
-        scene = figures.slot_scene_key(category, slot) or "%s_daily" % category
-        cfg = pipeline.SCENES.get(scene)
-        if not cfg:
-            raise RuntimeError("未知场景：%s" % scene)
-        sp = [s for s in (data.get("selling_points") or []) if s]
-        narrative = data.get("narrative") or "standard"
+        prompt, scene, motif_warn = build_prompt(data, slot, category, light)
+        if motif_warn:
+            raise RuntimeError(motif_warn)
+        # 用户在「提示词」面板里改过的这一段，以改过的为准。
+        draft = (data.get("prompt_draft") or {}).get(slot)
+        if draft and str(draft).strip():
+            prompt = str(draft)[:4000]
+        cfg = pipeline.SCENES[scene]
         camera = data.get("camera") or "front"
-        if slot == "detail" and camera == "front":
-            # 细节图默认就该是微距；用户显式选了别的机位才覆盖。
-            camera = "macro"
-        bg_key = data.get("bg") or ""
-        bg_cfg = pipeline.BACKGROUNDS.get(bg_key) or {}
-        if bg_cfg:
-            # 用户选了背景：环境描述以背景库为准，场景只提供品类语义。
-            base = "电商商品摄影背景。%s" % bg_cfg["suffix"]
-            # 背景已经决定了机位与光位，这里只保留品类气质，不再叠加场景环境描述。
-            prompt = base + figures.slot_prompt(slot, light, narrative=narrative,
-                                                camera=camera, scene_suffix=False)
-        else:
-            base = cfg["prompt"]
-            prompt = base + figures.slot_prompt(slot, light, narrative=narrative, camera=camera)
-        if sp:
-            prompt += "卖点侧重：%s，画面需呼应这些卖点。" % "、".join(sp)
-        motif_name = (data.get("motif_name") or "").strip()
-        if motif_name:
-            prompt += "背景纹样采用「%s」母题，作为环境纹理出现，不要覆盖商品。" % motif_name
-        user_prompt = (data.get("user_prompt") or "").strip()
-        if user_prompt:
-            prompt += "补充要求：" + user_prompt[:600]
 
         w, h = size
         refs = _ref_set(data, slot)
-        caps = getattr(provider, "capabilities", ("text2img",))
         is_mock = getattr(provider, "type", "") == "mock"
         has_user_image = _has_ref_image(data, slot)
-
-        if force_lock or is_mock:
-            mode = "lock"
-        elif has_user_image and "img2img" in caps:
-            mode = "i2i"
-        elif has_user_image:
-            mode = "lock"
-        else:
-            mode = "t2i"
+        mode = decide_mode(provider, has_user_image, force_lock)
         refs_used = [] if mode == "t2i" else refs
 
         gw, gh = _gen_size((w, h))
@@ -849,7 +925,9 @@ class Handler(BaseHTTPRequestHandler):
                                         ref_images=[], mode="text2img")
         else:
             gen_prompt = prompt + _ref_guide(refs_used) if mode == "i2i" else prompt
-            gen_prompt += "\n画面中不要出现任何文字、水印、箭头、标注或拼图分格。"
+            # 用户改过提示词时不再追加固定收尾，否则他删不掉这句。
+            if not (data.get("prompt_draft") or {}).get(slot):
+                gen_prompt += "\n画面中不要出现任何文字、水印、箭头、标注或拼图分格。"
             res = provider.generate(gen_prompt, "%dx%d" % (gw, gh), scene=scene,
                                     ref_images=refs_used, mode="img2img" if mode == "i2i" else "text2img")
         bg = res.get("bytes") or _download(res.get("url"))
@@ -869,11 +947,14 @@ class Handler(BaseHTTPRequestHandler):
                 "color_similarity": None, "verdict": "需复核",
                 "note": "文生图结果没有商品原像素可比对，需人工核对。"}
         else:
+            # 离线降级：商品不送模型时，纹样只能近似印到商品表面。
             motif_bytes = None
-            motif_path = _resolve(data.get("motif_path"))
-            if motif_path:
-                with open(motif_path, "rb") as mf:
-                    motif_bytes = mf.read()
+            if data.get("motif_name") or data.get("motif_path"):
+                mpath = _resolve(data.get("motif_path")) or _resolve(
+                    _preset_rel("motif-" + (data.get("motif_name") or "").replace(" ", "")))
+                if mpath:
+                    with open(mpath, "rb") as mf:
+                        motif_bytes = mf.read()
             scale = data.get("scale")
             if scale is None:
                 scale = cfg["scale"] * (0.86 if slot in ("scene_169", "scene_34") else 1.0)

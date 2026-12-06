@@ -198,6 +198,61 @@ def slot_scene_key(category, slot):
     return scenes.get(SLOT_SCENE.get(slot, "main"), scenes["main"])
 
 
+# 纹样落位：纹样是「商品表面的花纹」，不是背景贴图。
+# 每个品类说明纹样该落在商品的哪一面、怎么顺着器型走。
+# 农产品没有可承印的器表，纹样只作为礼盒 / 包装 / 垫布出现，且必须让用户确认。
+MOTIF_SURFACE = {
+    "ceramic": {
+        "surface": "器物外壁",
+        "how": "纹样顺着器型弧度包裹，口沿与足底留一圈白边；釉面高光与开片仍可见。",
+        "avoid": "不要贴到背景、桌面或阴影里，不要做成贴纸感。",
+        "default": True,
+    },
+    "apparel": {
+        "surface": "面料表面",
+        "how": "纹样随布料褶皱起伏，印花边缘有纤维感；接缝与走线处自然断开。",
+        "avoid": "不要浮在衣服前面，不要像贴纸一样平铺，不要盖住拉链与纽扣。",
+        "default": True,
+    },
+    "tea": {
+        "surface": "罐身 / 盒面",
+        "how": "纹样落在罐身或盒面的平面与弧面上，标签与封口保持清晰。",
+        "avoid": "不要盖住生产信息与封签，不要贴到茶叶本身。",
+        "default": True,
+    },
+    "craft": {
+        "surface": "器物表面",
+        "how": "纹样随材质走：木纹上略透底，布面上有织纹，金属上偏蚀刻。",
+        "avoid": "不要盖住功能结构，不要做成印刷贴纸。",
+        "default": True,
+    },
+    "produce": {
+        "surface": "礼盒 / 包装 / 垫布",
+        "how": "农产品本体不吃纹样；纹样只出现在礼盒、包装纸、垫布或背景织物上。",
+        "avoid": "不要画在果皮、叶片或果肉上，不要改变农产品本身的颜色与形态。",
+        "default": False,
+    },
+}
+
+
+def motif_prompt(category, motif_name, confirmed=False):
+    """纹样落到商品表面的提示词。
+
+    返回 (prompt, warning)。warning 非空时，前端要先让用户确认再发样——
+    农产品这类没有器表的品类，纹样只能落在包装上，不能默认套用。
+    """
+    name = (motif_name or "").strip()
+    if not name:
+        return "", ""
+    cfg = MOTIF_SURFACE.get(category) or MOTIF_SURFACE["ceramic"]
+    if not cfg["default"] and not confirmed:
+        return "", ("「%s」没有可承印的器表，纹样只能落在%s上。确认后再发样。"
+                    % (name, cfg["surface"]))
+    return ("商品表面纹样：把「%s」母题作为真实材质花纹施加在%s上，%s%s"
+            "纹样要跟随商品透视与光照，与商品是一体的，不是后期贴图。"
+            % (name, cfg["surface"], cfg["how"], cfg["avoid"])), ""
+
+
 def size_for(slot, ratio=None):
     if slot == "long":
         return (750, 1000)

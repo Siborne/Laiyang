@@ -27,6 +27,7 @@ sys.path.insert(0, ROOT)
 
 import figures  # noqa: E402
 import pipeline  # noqa: E402
+import server  # noqa: E402
 import trust  # noqa: E402
 
 
@@ -246,6 +247,23 @@ class ApiTests(unittest.TestCase):
         roles = {x["role"] for x in item["verify"]["refs"]}
         self.assertTrue({"subject", "slot", "camera", "light", "background"} <= roles)
 
+    def test_no_silent_layer_fallback_on_real_backend(self):
+        """真实后端不支持图生图时必须报错，不能偷偷退回图层合成。"""
+        class TextOnly(object):
+            type = "text_only"
+            capabilities = ("text2img",)
+
+        class WithRefs(object):
+            type = "with_refs"
+            capabilities = ("text2img", "img2img")
+
+        self.assertEqual(server.decide_mode(TextOnly(), False), "t2i")
+        self.assertEqual(server.decide_mode(WithRefs(), False), "t2i")
+        self.assertEqual(server.decide_mode(WithRefs(), True), "i2i")
+        with self.assertRaises(RuntimeError) as cm:
+            server.decide_mode(TextOnly(), True)
+        self.assertIn("图生图", str(cm.exception))
+
     def test_library_has_ai_presets(self):
         """机位/光位/背景/纹样都应有成组预设图，而不是只有文字。"""
         lib = self.get("/api/state")["library"]
@@ -381,6 +399,42 @@ class ApiTests(unittest.TestCase):
             with self.assertRaises(urllib.error.HTTPError) as cm:
                 self.get("/api/img?p=" + urllib.parse.quote(p))
             self.assertEqual(cm.exception.code, 404, p)
+
+    def test_motif_goes_onto_the_product_not_the_background(self):
+        """纹样是商品表面的花纹。提示词必须写「商品表面 / 器物外壁」，不能是背景贴图。"""
+        r = self.post("/api/prompt", {
+            "category": "ceramic", "slots": ["hero"], "motif_name": "荔枝",
+            "selling_points": [], "light": "natural", "camera": "front"})
+        item = r["items"][0]
+        self.assertIn("荔枝", item["prompt"])
+        self.assertIn("商品表面", item["prompt"])
+        self.assertIn("器物外壁", item["prompt"])
+        self.assertNotIn("背景纹样", item["prompt"])
+        self.assertNotIn("不要覆盖商品", item["prompt"])
+        self.assertEqual(item["warning"], "")
+        self.assertTrue(r["motif_surface"]["default"])
+
+    def test_produce_motif_requires_confirmation(self):
+        """农产品没有可承印的器表：不确认要给出警告，确认后才落到包装上。"""
+        base = {"category": "produce", "slots": ["hero"], "motif_name": "荔枝"}
+        r = self.post("/api/prompt", base)
+        self.assertTrue(r["items"][0]["warning"])
+        self.assertIn("包装", r["motif_surface"]["surface"])
+        r2 = self.post("/api/prompt", dict(base, motif_confirmed=True))
+        self.assertFalse(r2["items"][0]["warning"])
+        self.assertIn("礼盒", r2["items"][0]["prompt"])
+
+    def test_prompt_preview_matches_what_is_sent(self):
+        """预览接口和真实发样必须拼出同一份提示词，不能各写一套。"""
+        import server
+        data = {"category": "apparel", "selling_points": ["面料垂坠"],
+                "light": "warm", "camera": "front", "narrative": "standard",
+                "motif_name": "荷莲", "user_prompt": "加一点晨雾"}
+        preview, _, warn = server.build_prompt(data, "hero", "apparel", "warm")
+        self.assertFalse(warn)
+        self.assertIn("荷莲", preview)
+        self.assertIn("面料表面", preview)
+        self.assertIn("加一点晨雾", preview)
 
     def test_user_reference_images_go_into_the_model(self):
         """用户自己上传的参考图必须真的进入参考图列表，并写进来样单存档。

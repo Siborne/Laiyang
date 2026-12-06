@@ -570,24 +570,41 @@ def cutout(image_bytes, box=None, threshold=232, use_rembg=True):
     return buf.getvalue(), note
 
 
-def _overlay_motif(layer, motif_bytes, opacity=0.20):
-    """把纹样作为背景层纹理叠上去（柔和、低透明），不碰商品像素。"""
-    m = Image.open(io.BytesIO(motif_bytes)).convert("RGBA")
-    tw = int(layer.width * 0.44)
-    if tw < 40:
-        return layer
-    th = max(1, int(m.height * tw / max(1, m.width)))
-    m = m.resize((tw, th), Image.LANCZOS)
-    m = m.filter(ImageFilter.GaussianBlur(1.2))
-    m.putalpha(m.getchannel("A").point(lambda v: int(v * opacity)))
-    base = layer.convert("RGBA")
-    m_layer = Image.new("RGBA", base.size, (0, 0, 0, 0))
-    m_layer.paste(m, (base.width - tw - int(base.width * 0.05), base.height - th - int(base.height * 0.05)), m)
-    return Image.alpha_composite(base, m_layer).convert("RGB")
+def _apply_motif_to_subject(cup, motif_bytes, opacity=0.55):
+    """把纹样印到商品表面（离线降级用）。
+
+    只在 mock / 像素锁定这类「不把商品送进模型」的路径里用：
+    纹样按商品外接框铺满、用商品 alpha 裁切，再以 multiply 混合，
+    这样原有的高光、暗部与釉面质感还在，看起来像印在器物上，
+    而不是贴在图片角落的贴纸。
+    """
+    m = Image.open(io.BytesIO(motif_bytes)).convert("RGB")
+    w, h = cup.size
+    if w < 8 or h < 8:
+        return cup
+    # 等比铺满外接框，短边对齐，避免纹样被拉扁。
+    k = max(w / max(1, m.width), h / max(1, m.height))
+    mw, mh = max(1, int(m.width * k)), max(1, int(m.height * k))
+    m = m.resize((mw, mh), Image.LANCZOS)
+    left = (mw - w) // 2
+    top = (mh - h) // 2
+    m = m.crop((left, top, left + w, top + h))
+
+    base = cup.convert("RGB")
+    blended = Image.blend(base, Image.composite(m, base, cup.getchannel("A")), opacity)
+    out = cup.copy()
+    out.paste(blended, (0, 0), cup.getchannel("A"))
+    return out
 
 
-def compose(bg_bytes, subject_png_bytes, scene=None, scale=None, cx=None, base_y=None, motif_bytes=None):
-    """把商品原像素合成到生成背景上。只缩放，不重绘；纹样只叠背景。"""
+def compose(bg_bytes, subject_png_bytes, scene=None, scale=None, cx=None, base_y=None,
+            motif_bytes=None):
+    """把商品原像素合成到生成背景上。只缩放，不重绘。
+
+    真实后端由生成模型把纹样画在商品上；这里只在 mock / 像素锁定这类
+    不送商品的路径里，把纹样近似印到商品表面作为离线降级。
+    早期版本把纹样贴到背景角落，那是错的，已经去掉。
+    """
     cfg = SCENES.get(scene) or SCENES["ceramic_daily"]
     bg = Image.open(io.BytesIO(bg_bytes)).convert("RGB")
     cup = Image.open(io.BytesIO(subject_png_bytes))
@@ -601,14 +618,14 @@ def compose(bg_bytes, subject_png_bytes, scene=None, scale=None, cx=None, base_y
     if not bb:
         raise RuntimeError("主体资产没有不透明像素")
     cup = cup.crop(bb)
+    if motif_bytes:
+        cup = _apply_motif_to_subject(cup, motif_bytes)
 
     scale = float(scale if scale is not None else cfg["scale"])
     cx = int(cx if cx is not None else bg.width / 2)
     base_y = int(base_y if base_y is not None else cfg["base_y"] * bg.height / 1024.0)
 
     layer = bg.copy()
-    if motif_bytes:
-        layer = _overlay_motif(layer, motif_bytes)
 
     w = int(round(cup.width * scale))
     h = int(round(cup.height * scale))
@@ -834,6 +851,8 @@ def catalog():
     return {
         "categories": out,
         "motifs": MOTIFS,
+        # 每个品类的纹样落位说明 + 是否默认可用（农产品需用户确认）
+        "motif_surface": figures.MOTIF_SURFACE,
         "motif_presets": [{"key": m, "label": m, "rel": preset_rel("motif-%s.png" % m.replace(" ", ""))}
                           for m in MOTIFS],
         "cameras": [{"key": k, "label": v["label"], "preset": preset_rel("camera-%s.png" % k),

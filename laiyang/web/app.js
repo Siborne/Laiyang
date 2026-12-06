@@ -29,6 +29,8 @@ const S = {
   sp: new Set(),
   motif: '',
   motifPath: '',
+  promptDraft: {},
+  motifConfirmed: false,
   userPrompt: '',
   light: 'natural',
   camera: 'front',
@@ -176,7 +178,7 @@ function renderSubject() {
   $('#thumb').classList.toggle('empty', !subj);
   $('#subjectSize').textContent = subj ? subj.size[0] + '×' + subj.size[1] : '—';
   $('#cutHint').textContent = subj
-    ? '主体作为第 1 张参考图送进模型；只有单张重出勾「像素锁定」时才改为背景合成。'
+    ? '主体作为第 1 张参考图送进模型，纹样与背景都由模型重画。'
     : '请先上传一张商品照；白底图会走快通道抠像。';
 }
 
@@ -254,7 +256,7 @@ function libSlots() {
     { kind: 'bg', label: '背景', key: S.bg, item: findIn(L.backgrounds, S.bg),
       custom: S.bgRefs[S.bg], note: '决定环境与台面' },
     { kind: 'motif', label: '纹样', key: S.motif, item: findIn(L.motifs, S.motif),
-      custom: S.motifPath, note: '只叠背景层' },
+      custom: S.motifPath, note: '印在商品表面' },
     { kind: 'slot', label: '构图', key: '', item: {},
       custom: '', note: '可多选', count: S.slots.size },
     // 参考图不在左侧选，但要在槽位里露出已上传张数，否则用户不知道它有没有生效。
@@ -294,7 +296,7 @@ const PICK_META = {
   camera: { title: '选择机位', sub: '姿势库的对应物：决定从哪个角度拍商品' },
   light: { title: '选择光位', sub: '决定主光方向、软硬与背景明暗' },
   bg: { title: '选择背景', sub: '环境空镜，可替换，不影响商品像素' },
-  motif: { title: '选择纹样', sub: '文化母题，只作为背景纹理出现' },
+  motif: { title: '选择纹样', sub: '印在商品表面的花纹，不是背景贴图' },
   slot: { title: '选择构图', sub: '可多选：点一张加一个构图节点，再点一次取消' },
 };
 
@@ -372,7 +374,7 @@ function paintPicker() {
     else if (kind === 'camera') { S.camera = k; delete S.cameraRefs[k]; }
     else if (kind === 'light') { S.light = k; delete S.lightRefs[k]; }
     else if (kind === 'bg') { S.bg = k; delete S.bgRefs[k]; }
-    else if (kind === 'motif') { S.motif = k; S.motifPath = ''; }
+    else if (kind === 'motif') { S.motif = k; S.motifPath = ''; S.motifConfirmed = false; }
     else if (kind === 'slot') {
       if (S.slots.has(k)) {
         S.slots.delete(k);
@@ -487,7 +489,7 @@ function useLibraryItem(tab, key) {
   } else if (tab === 'camera') { S.camera = key; }
   else if (tab === 'light') { S.light = key; }
   else if (tab === 'bg') { S.bg = key; }
-  else if (tab === 'motif') { S.motif = key; S.motifPath = ''; }
+  else if (tab === 'motif') { S.motif = key; S.motifPath = ''; S.motifConfirmed = false; }
   else if (tab === 'slot') { S.slots.add(key); S.activeSlot = key; renderSlots(); }
   renderLibSlots();
   paintSummary();
@@ -815,12 +817,108 @@ function paintSummary() {
   $('#sumCamera').textContent = findIn(lib().cameras, S.camera).label || '—';
   $('#sumLight').textContent = findIn(lib().lights, S.light).label || '—';
   $('#sumBg').textContent = findIn(lib().backgrounds, S.bg).label || '未选';
-  $('#sumMotif').textContent = S.motif || '不叠';
+  const mSurface = (S.state?.motif_surface || {})[S.cat];
+  $('#sumMotif').textContent = S.motif
+    ? S.motif + (mSurface ? ' · 印在' + mSurface.surface : '')
+    : '不叠';
   $('#sumRatio').textContent = S.ratio;
-  const hasImg = !!S.subject || !!S.motifPath || !!S.bgRefs[S.bg] || !!S.cameraRefs[S.camera] || !!S.lightRefs[S.light];
+  // 纹样会让模型把商品当参考图重绘，所以它本身也算「有图」。
+  const hasImg = !!S.subject || !!S.motif || !!S.motifPath || !!S.bgRefs[S.bg]
+    || !!S.cameraRefs[S.camera] || !!S.lightRefs[S.light];
   $('#routeHint').textContent = hasImg ? '有图 · 走图生图' : '无图 · 走文生图';
   saveCache();
   drawWires();
+  promptSoon();
+}
+
+/* ---------------- 提示词预览 ---------------- */
+// 用户要能看到「到底发了什么」，并且能改、能恢复。
+// 原文永远以后端拼的为准（promptDraft 只存用户改过的版本）。
+let promptData = null;
+
+function promptPayload() {
+  return {
+    category: S.cat, slots: [...S.slots], selling_points: [...S.sp],
+    light: S.light, camera: S.camera, ratio: S.ratio, narrative: S.narrative,
+    bg: S.bg, motif_name: S.motif, motif_path: S.motifPath,
+    user_prompt: S.userPrompt,
+    // 农产品确认后，预览要和真正发出去的一致；否则预览会一直显示「需要确认」。
+    motif_confirmed: !!S.motifConfirmed,
+    subject_path: S.subject,
+    slot_refs: S.slotRefs, camera_refs: S.cameraRefs, light_refs: S.lightRefs,
+    bg_refs: S.bgRefs, motif_refs: S.motifRefs,
+    extra_refs: (S.extraRefs || []).map(r => r.rel),
+  };
+}
+
+async function loadPrompts() {
+  try {
+    promptData = await api('/api/prompt', promptPayload(), 'POST');
+  } catch (e) {
+    toast('提示词读取失败：' + e.message, 'err');
+    return;
+  }
+  renderPrompts();
+}
+
+// 选择变化后自动刷新预览，但只在面板展开时拉，避免每点一下就发一次请求。
+let promptTimer = null;
+function promptSoon() {
+  if (!$('#promptBox')?.classList.contains('on')) return;
+  clearTimeout(promptTimer);
+  promptTimer = setTimeout(loadPrompts, 400);
+}
+
+function renderPrompts() {
+  const box = $('#promptBox');
+  if (!box) return;
+  const items = promptData?.items || [];
+  if (!items.length) {
+    box.innerHTML = '<div class="pv-empty">先勾选构图，再看提示词。</div>';
+    return;
+  }
+  box.innerHTML = items.map(it => {
+    if (it.error) {
+      return `<div class="pv-item"><div class="pv-warn">${esc(it.label)}：${esc(it.error)}</div></div>`;
+    }
+    const edited = S.promptDraft?.[it.slot];
+    // 第一项默认展开：用户点「查看」后应该直接看到图 + 提示词，而不是再点一次。
+    // 缩略图不加 loading="lazy"——收起状态下懒加载不会触发，展开时会白框。
+    return `<details class="pv-item"${it.slot === items[0].slot ? ' open' : ''}>
+      <summary><b>${esc(it.label)}</b><span class="pv-tag">${edited ? '已改' : '原文'}</span></summary>
+      ${it.warning ? `<div class="pv-warn">${esc(it.warning)}</div>` : ''}
+      ${(it.refs || []).length ? `<div class="pv-refs">${it.refs.map((r, i) =>
+        `<figure class="pv-ref" title="${esc(r.role_text || '')}">
+           <img src="${esc(r.url)}" alt="${esc(r.label)}">
+           <figcaption><i>${i + 1}</i>${esc(r.label)}</figcaption>
+         </figure>`).join('')}</div>
+        <p class="pv-refhint">这 ${it.refs.length} 张图按编号顺序送进模型，职责见每张的悬停说明。</p>` : ''}
+      <textarea data-slot="${esc(it.slot)}" spellcheck="false">${esc(edited || it.prompt)}</textarea>
+      <div class="pv-act">
+        <button class="mini" data-reset="${esc(it.slot)}">恢复原文</button>
+      </div>
+    </details>`;
+  }).join('');
+  $$('#promptBox textarea').forEach(t => {
+    t.oninput = () => {
+      const slot = t.dataset.slot;
+      const origin = items.find(x => x.slot === slot);
+      S.promptDraft = S.promptDraft || {};
+      if (t.value === (origin?.prompt || '')) delete S.promptDraft[slot];
+      else S.promptDraft[slot] = t.value;
+      const tag = t.closest('.pv-item')?.querySelector('.pv-tag');
+      if (tag) tag.textContent = S.promptDraft[slot] ? '已改' : '原文';
+      saveCache();
+    };
+  });
+  $$('#promptBox [data-reset]').forEach(b => b.onclick = e => {
+    e.preventDefault();
+    const slot = b.dataset.reset;
+    if (S.promptDraft) delete S.promptDraft[slot];
+    saveCache();
+    renderPrompts();
+    toast('已恢复这一段原文');
+  });
 }
 
 /* ---------------- 诚信校验 ---------------- */
@@ -882,6 +980,7 @@ function workSnapshot() {
     bg: S.bg, ratio: S.ratio, narrative: S.narrative, sku: S.sku,
     userPrompt: S.userPrompt, slotRefs: S.slotRefs, cameraRefs: S.cameraRefs,
     lightRefs: S.lightRefs, bgRefs: S.bgRefs, motifRefs: S.motifRefs,
+    promptDraft: S.promptDraft || {}, motifConfirmed: !!S.motifConfirmed,
     extraRefs: S.extraRefs || [],
   };
 }
@@ -926,6 +1025,8 @@ function applySnapshot(c, opt = {}) {
     .forEach(k => { if (typeof c[k] === 'string') S[k] = c[k]; });
   ['slotRefs', 'cameraRefs', 'lightRefs', 'bgRefs', 'motifRefs']
     .forEach(k => { if (c[k] && typeof c[k] === 'object') S[k] = c[k]; });
+  if (c.promptDraft && typeof c.promptDraft === 'object') S.promptDraft = c.promptDraft;
+  if (typeof c.motifConfirmed === 'boolean') S.motifConfirmed = c.motifConfirmed;
   if (Array.isArray(c.extraRefs)) {
     // 只恢复文件还在的参考图，避免刷新后出现一堆空白节点。
     S.extraRefs = c.extraRefs.filter(r => r && r.rel && r.id);
@@ -1065,6 +1166,17 @@ async function placeOrder() {
   if (!S.subject) return toast('请先选择或上传商品主体', 'err');
   if (!S.slots.size) return toast('请至少选择一个构图', 'err');
   if (S.sp.size < 3) toast('建议选 3–5 个卖点，当前 ' + S.sp.size + ' 个', 'warn');
+  // 农产品没有可承印的器表：纹样只能落在包装上，先让用户确认。
+  const surface = (S.state?.motif_surface || {})[S.cat];
+  if (S.motif && surface && !surface.default && !S.motifConfirmed) {
+    const ok = confirm(`「${S.motif}」没有可承印的器表，纹样只能落在${surface.surface}上。\n\n` +
+      `${surface.how}\n\n确认按这个方式发样吗？`);
+    if (!ok) return toast('已取消：先换个纹样或改文案', 'warn');
+    S.motifConfirmed = true;
+    // 确认后立刻刷新预览：否则预览仍显示「需确认」，和真正发出去的不一致。
+    saveCache();
+    promptSoon();
+  }
   setBusy(true, '已提交，正在生成');
   resetJob();
   S.jobMin = false;
@@ -1086,6 +1198,8 @@ async function placeOrder() {
       sku: S.sku,
       motif_name: S.motif,
       motif_path: S.motifPath || '',
+      motif_confirmed: !!S.motifConfirmed,
+      prompt_draft: S.promptDraft || {},
       user_prompt: S.userPrompt,
       provider: S.provider,
       bg: S.bg,
@@ -1592,6 +1706,13 @@ function bind() {
   $('#fileInput').onchange = upload;
   $('#refInput').onchange = uploadRefs;
   on('#spClear', () => { S.sp.clear(); renderPoints(); paintSummary(); auditSoon(); });
+  on('#btnPromptView', async () => {
+    const box = $('#promptBox');
+    const open = !box.classList.contains('on');
+    box.classList.toggle('on', open);
+    $('#btnPromptView').textContent = open ? '收起' : '查看';
+    if (open) await loadPrompts();
+  });
   on('#btnFocus', () => {
     document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.();
   });
@@ -1652,7 +1773,7 @@ function bind() {
     if (kind === 'camera') S.camera = '';
     else if (kind === 'light') S.light = '';
     else if (kind === 'bg') S.bg = '';
-    else if (kind === 'motif') { S.motif = ''; S.motifPath = ''; }
+    else if (kind === 'motif') { S.motif = ''; S.motifPath = ''; S.motifConfirmed = false; }
     closePicker();
     renderLibSlots(); renderSlots(); paintSummary(); renderNodes(); auditSoon();
     toast('已清除该项，对应节点同步移除');
@@ -1711,7 +1832,7 @@ async function upload(e) {
     S.subject = r.path;
     $('#thumb').src = r.url;
     $('#subjectMeta').textContent = '透明通道已锁定 · ' + r.method;
-    $('#cutHint').textContent = '抠像完成。商品本体不会进入生成模型。';
+    $('#cutHint').textContent = '抠像完成。商品作为第 1 张参考图送进生成模型，纹样会画在它表面上。';
     renderNodes(); paintSummary();
     toast('抠像完成：' + r.method);
   } catch (err) {
@@ -1772,9 +1893,10 @@ async function uploadMotif(e) {
     const r = await api('/api/motif', { image: b64 }, 'POST');
     S.motifPath = r.path;
     S.motif = '自定义纹样';
+    S.motifConfirmed = false;
     renderMotifs();
     paintSummary();
-    toast('纹样已上传，只叠背景层');
+    toast('纹样已上传，会印到商品表面');
   } catch (err) {
     toast('纹样上传失败：' + err.message, 'err');
   }
@@ -2621,7 +2743,7 @@ function applyAtlas(kind, key, cat) {
   } else if (kind === 'bg') {
     S.bg = key; delete S.bgRefs[key];
   } else if (kind === 'motif') {
-    S.motif = key; S.motifPath = '';
+    S.motif = key; S.motifPath = ''; S.motifConfirmed = false;
   }
   renderCats(); renderSubject(); renderSlots(); renderMotifs();
   renderLibSlots(); paintSummary(); renderNodes(); auditSoon();
