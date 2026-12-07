@@ -499,7 +499,7 @@ class ApiTests(unittest.TestCase):
         self.assertFalse(warn)
         self.assertIn("荷莲", preview)
         self.assertIn("面料表面", preview)
-        self.assertIn("加一点晨雾", preview)
+        self.assertIn("补充要求：加一点晨雾", preview)
 
     def test_empty_background_wording_stripped_for_img2img(self):
         """图生图提示词里不能出现「空镜专用」的措辞，否则和画商品打架。

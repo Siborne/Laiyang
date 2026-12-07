@@ -696,6 +696,10 @@ body.lb-open{overflow:hidden}
 .pv-box{padding:0 13px 12px;display:none}
 .pv-box.on{display:block}
 .pv-item{border:1px solid var(--line);border-radius:8px;background:#fff;margin-bottom:7px;overflow:hidden}
+.pv-extra{margin:0 0 7px;padding:7px 9px;border:1px solid rgba(179,58,43,.2);
+  border-radius:8px;background:#FFFBF8;font-size:10.5px;line-height:1.6;color:var(--ink-2);
+  word-break:break-word}
+.pv-extra b{color:var(--zhu);font-weight:600;margin-right:2px}
 .pv-item summary{display:flex;align-items:center;gap:7px;padding:7px 9px;cursor:pointer;
   font-size:11px;color:var(--ink-2);list-style:none}
 .pv-item summary::-webkit-details-marker{display:none}

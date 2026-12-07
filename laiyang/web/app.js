@@ -1121,7 +1121,13 @@ function renderPrompts() {
     box.innerHTML = '<div class="pv-empty">先勾选构图，再看提示词。</div>';
     return;
   }
-  box.innerHTML = items.map(it => {
+  // 补充要求会拼到每张提示词末尾；长提示词的可视区只显示前几段，
+  // 这里单独亮出来，用户不用滚到底才知道它有没有生效。
+  const extra = (S.userPrompt || '').trim();
+  const extraHtml = extra
+    ? `<div class="pv-extra"><b>补充要求已拼入每张图：</b>${esc(extra.slice(0, 160))}${extra.length > 160 ? '…' : ''}</div>`
+    : '';
+  box.innerHTML = extraHtml + items.map(it => {
     if (it.error) {
       return `<div class="pv-item"><div class="pv-warn">${esc(it.label)}：${esc(it.error)}</div></div>`;
     }
@@ -2117,6 +2123,8 @@ function bind() {
     S.userPrompt = e.target.value;
     $('#promptCount').textContent = e.target.value.length;
     saveCache();
+    // 预览面板开着时，输入补充要求也要实时重拼提示词。
+    promptSoon();
   };
   // 出图面板：可最小化成右下角小胶囊，不挡住画布。
   on('#jobMin', () => {

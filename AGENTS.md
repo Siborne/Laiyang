@@ -84,6 +84,7 @@
 - 真实后端不支持图生图时直接报错（`server.decide_mode()`），不会偷偷退回图层合成。只有 mock 与单张重出勾
   「像素锁定」才走 `pipeline.compose()`。
 - 提示词增强：`server.py::_ref_guide(refs)` 按本次真实送出的参考图动态生成编号与职责约束（如「3 光位参考：只决定光源方向、软硬与色温，光影关系照它来」），不再写死编号；机位 / 光位自身的 `suffix` 描述也会拼进 prompt。
+- 补充要求会以「补充要求：…」拼到每张图提示词末尾；「07 提示词」展开时顶部单独显示已拼入内容，输入补充要求会实时重拉预览，不用滚到 textarea 底部确认。
 - 构图是「商品位置、占比、文案安全区」，背景是独立的环境空镜库，两者解耦；用户选了背景时提示词以背景库为准，不再叠加场景自带环境描述。
 - provider 层支持 `ark`（Seedream 文生图 + 多参考图生图）、`openai_compat`（generations + edits multipart）、`gemini`（inlineData 多图）、`custom`（设置页三协议：`openai` / `ark` / `raw`）。`comfyui` / `template` 仍在 `REGISTRY` 里兼容历史配置，但设置页不再暴露。
 - 工作台右栏不再放服务商下拉框；只读显示当前后端名称，「设置」是唯一切换入口。`S.provider` 由 `/api/providers` 的 `default` 注入，保存设置后重新拉取。
