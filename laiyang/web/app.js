@@ -38,6 +38,8 @@ const S = {
   camera: 'front',
   bg: 'studio-white',
   ratio: '1:1',
+  // 每张构图可以单独改画幅；没改过的沿用该构图声明的默认比例。
+  slotRatio: {},
   slotRefs: {},
   cameraRefs: {},
   lightRefs: {},
@@ -262,23 +264,51 @@ function renderPoints() {
 }
 
 /* ---------------- 构图 ---------------- */
+const slotDef = key => ((S.state || {}).slots || []).find(s => s.key === key) || {};
+// 实际生效的画幅：逐构图覆盖优先，否则用构图自带比例。
+const slotRatioOf = key => S.slotRatio[key] || slotDef(key).ratio || S.ratio || '1:1';
+
 function renderSlots() {
-  const slots = (S.state || {}).slots || [];
-  $('#slotBox').innerHTML = slots.map((s, i) => {
-    const on = S.slots.has(s.key);
-    return `<button class="slot" data-s="${s.key}" aria-pressed="${on}">
-      <span class="slot-no">${String(i + 1).padStart(2, '0')}</span>
-      <b>${esc(s.label)}</b>
-      <small>${esc(s.ratio)}</small>
-      <span class="slot-check">✓</span>
-    </button>`;
-  }).join('');
-  $$('#slotBox .slot').forEach(b => b.onclick = () => {
-    const k = b.dataset.s;
-    S.slots.has(k) ? S.slots.delete(k) : S.slots.add(k);
-    S.activeSlot = k;
+  const all = (S.state || {}).slots || [];
+  const chosen = all.filter(s => S.slots.has(s.key));
+  const ratios = (S.state?.ratios || ['1:1', '3:4', '16:9']).slice();
+  $('#slotBox').innerHTML = chosen.length ? chosen.map((s, i) => {
+    const rel = slotPreset(s) || s.rel || '';
+    const ratio = slotRatioOf(s.key);
+    // 详情长图是固定 750 宽，不参与常规画幅切换。
+    const opts = ratios.includes(s.ratio) ? ratios : [...ratios, s.ratio];
+    const fixed = s.key === 'long';
+    return `<div class="slot-row" data-s="${esc(s.key)}">
+      <span class="slot-row-thumb">${rel
+        ? `<img src="${imgUrl(rel)}" alt="${esc(s.label)}">` : '<i>无图</i>'}</span>
+      <span class="slot-row-tx">
+        <b>${esc(s.label)}</b>
+        <small>${String(i + 1).padStart(2, '0')} · ${esc(s.layout || '构图参考')}</small>
+      </span>
+      <label class="slot-row-ratio">
+        <select data-ratio="${esc(s.key)}" ${fixed ? 'disabled' : ''}
+          aria-label="${esc(s.label)}的画幅">
+          ${opts.map(r => `<option value="${esc(r)}" ${r === ratio ? 'selected' : ''}>${esc(r)}</option>`).join('')}
+        </select>
+      </label>
+      <button class="slot-row-x" data-del="${esc(s.key)}" title="移除这个构图">×</button>
+    </div>`;
+  }).join('') : `<div class="slot-empty">还没有选构图。点右上角「从库中选」，勾几张就出几张。</div>`;
+
+  $$('#slotBox [data-ratio]').forEach(sel => sel.onchange = e => {
+    S.slotRatio[e.target.dataset.ratio] = e.target.value;
+    paintSummary();
+    renderNodes();
+    auditSoon();
+  });
+  $$('#slotBox .slot-row-x').forEach(b => b.onclick = () => {
+    const k = b.dataset.del;
+    S.slots.delete(k);
+    delete S.slotRatio[k];
+    if (S.activeSlot === k) S.activeSlot = null;
     renderSlots();
     paintSummary();
+    renderNodes();
     auditSoon();
   });
   $('#slotCount').textContent = S.slots.size;
@@ -300,9 +330,6 @@ function renderNarratives() {
 }
 
 function renderSelects() {
-  $('#ratio').innerHTML = (S.state.ratios || ['1:1']).map(r =>
-    `<option value="${r}" ${r === S.ratio ? 'selected' : ''}>${r}${r === '1:1' ? ' 方图' : r === '3:4' ? ' 竖版' : ' 横版'}</option>`).join('');
-  $('#ratio').onchange = e => { S.ratio = e.target.value; paintSummary(); };
   renderLibSlots();
 }
 
@@ -619,7 +646,10 @@ function nodeAspect(n) {
   if (n.kind === 'slot') {
     const s = ((S.state || {}).slots || []).find(x => x.key === n.slot) || {};
     const it = findIn(lib().slots, n.slot);
-    return ratioFromSize((it.sizes || {})[cat] || it.size || s.size, ratioFromText(s.ratio));
+    // 卡片形状跟随这一行实际选的画幅，而不是预设图的原始比例；
+    // 否则把主图改成 16:9 后，节点仍是一张方图，看不出画幅变化。
+    return ratioFromText(slotRatioOf(n.slot)) || ratioFromSize(
+      (it.sizes || {})[cat] || it.size || s.size, 1);
   }
   if (n.kind === 'camera' || n.kind === 'light' || n.kind === 'bg') {
     const arr = { camera: lib().cameras, light: lib().lights, bg: lib().backgrounds }[n.kind];
@@ -856,7 +886,7 @@ function nodeMeta(n) {
   }
   if (n.kind === 'slot') {
     const s = ((S.state || {}).slots || []).find(x => x.key === n.slot) || {};
-    return [s.ratio, s.layout].filter(Boolean).join(' · ') || '构图参考';
+    return [slotRatioOf(n.slot), s.layout].filter(Boolean).join(' · ') || '构图参考';
   }
   if (n.kind === 'camera') {
     const it = findIn(lib().cameras, S.camera);
@@ -1025,7 +1055,8 @@ function paintSummary() {
   $('#sumMotif').textContent = S.motif
     ? S.motif + (mSurface ? ' · 印在' + mSurface.surface : '')
     : '不叠';
-  $('#sumRatio').textContent = S.ratio;
+  const ratioSet = [...new Set([...S.slots].map(slotRatioOf))];
+  $('#sumRatio').textContent = ratioSet.length ? ratioSet.join(' / ') : '—';
   // 纹样会让模型把商品当参考图重绘，所以它本身也算「有图」。
   const hasImg = !!S.subject || !!S.motif || !!S.motifPath || !!S.bgRefs[S.bg]
     || !!S.cameraRefs[S.camera] || !!S.lightRefs[S.light];
@@ -1044,6 +1075,7 @@ function promptPayload() {
   return {
     category: S.cat, slots: [...S.slots], selling_points: [...S.sp],
     light: S.light, camera: S.camera, ratio: S.ratio, narrative: S.narrative,
+    slot_ratios: Object.fromEntries([...S.slots].map(k => [k, slotRatioOf(k)])),
     bg: S.bg, motif_name: S.motif, motif_path: S.motifPath,
     user_prompt: S.userPrompt,
     // 农产品确认后，预览要和真正发出去的一致；否则预览会一直显示「需要确认」。
@@ -1182,7 +1214,7 @@ function workSnapshot() {
     cat: S.cat, subject: S.subject, subjects: S.subjects || [],
     slots: [...S.slots], sp: [...S.sp],
     motif: S.motif, motifPath: S.motifPath, light: S.light, camera: S.camera,
-    bg: S.bg, ratio: S.ratio, narrative: S.narrative, sku: S.sku,
+    bg: S.bg, ratio: S.ratio, slotRatio: S.slotRatio, narrative: S.narrative, sku: S.sku,
     userPrompt: S.userPrompt, slotRefs: S.slotRefs, cameraRefs: S.cameraRefs,
     lightRefs: S.lightRefs, bgRefs: S.bgRefs, motifRefs: S.motifRefs,
     promptDraft: S.promptDraft || {}, motifConfirmed: !!S.motifConfirmed,
@@ -1239,6 +1271,12 @@ function applySnapshot(c, opt = {}) {
     .forEach(k => { if (typeof c[k] === 'string') S[k] = c[k]; });
   ['slotRefs', 'cameraRefs', 'lightRefs', 'bgRefs', 'motifRefs']
     .forEach(k => { if (c[k] && typeof c[k] === 'object') S[k] = c[k]; });
+  if (c.slotRatio && typeof c.slotRatio === 'object') {
+    S.slotRatio = {};
+    Object.entries(c.slotRatio).forEach(([k, v]) => {
+      if (typeof v === 'string' && v) S.slotRatio[k] = v;
+    });
+  }
   if (c.promptDraft && typeof c.promptDraft === 'object') S.promptDraft = c.promptDraft;
   if (typeof c.motifConfirmed === 'boolean') S.motifConfirmed = c.motifConfirmed;
   // 画布位置、连线、视野都跟着工作台一起恢复；只恢复合法值。
@@ -1417,6 +1455,7 @@ async function placeOrder() {
       light: S.light,
       camera: S.camera,
       ratio: S.ratio,
+      slot_ratios: Object.fromEntries([...S.slots].map(k => [k, slotRatioOf(k)])),
       narrative: S.narrative,
       sku: S.sku,
       motif_name: S.motif,
@@ -1693,6 +1732,7 @@ function openOrder(id) {
     ? o.subject_paths : (o.subject_path ? [o.subject_path] : []);
   S.subjects = saved.map(rel => ({ rel }));
   S.slots = new Set(o.slots || []);
+  S.slotRatio = (o.slot_ratios && typeof o.slot_ratios === 'object') ? { ...o.slot_ratios } : {};
   S.sp = new Set(o.selling_points || []);
   S.motif = o.motif_name || '';
   S.light = o.light || 'natural';
@@ -2267,6 +2307,7 @@ function bind() {
     $('#galleryWrap').classList.remove('on');
   });
   on('#btnPickSubject', () => openPicker('subject'));
+  on('#btnPickSlot', () => openPicker('slot'));
   initBoardZoom();
   initSplitters();
   window.addEventListener('resize', () => { renderNodes(); applyZoom(); drawWires(); });

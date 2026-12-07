@@ -271,6 +271,9 @@ def build_prompt(data, slot, category, light):
     sp = [s for s in (data.get("selling_points") or []) if s]
     narrative = data.get("narrative") or "standard"
     camera = data.get("camera") or "front"
+    # 每张构图可以有自己的画幅；没传时退回该构图声明的默认值。
+    slot_ratio = (data.get("slot_ratios") or {}).get(slot) or figures.SLOTS.get(
+        slot, {}).get("ratio")
     if slot == "detail" and camera == "front":
         # 细节图默认就该是微距；用户显式选了别的机位才覆盖。
         camera = "macro"
@@ -281,13 +284,14 @@ def build_prompt(data, slot, category, light):
         base = "电商商品摄影背景。%s" % bg_cfg["suffix"]
         # 背景已经决定了机位与光位，这里只保留品类气质，不再叠加场景环境描述。
         prompt = base + figures.slot_prompt(slot, light, narrative=narrative,
-                                            camera=camera, scene_suffix=False)
+                                            camera=camera, scene_suffix=False,
+                                            ratio=slot_ratio)
     else:
         # 场景表里的底稿是按「空背景」写的（给像素锁定用）。图生图要画商品，
         # 直接拼会把「画面中没有任何物体 / 没有衣物 / 中央区域空置」带进去，
         # 和后面的构图要求打架。这里只保留环境描述，落位交给构图要求。
         prompt = _scene_environment(cfg["prompt"]) + figures.slot_prompt(
-            slot, light, narrative=narrative, camera=camera)
+            slot, light, narrative=narrative, camera=camera, ratio=slot_ratio)
     if sp:
         prompt += "卖点侧重：%s，画面需呼应这些卖点。" % "、".join(sp)
     motif_name = (data.get("motif_name") or "").strip()
@@ -641,7 +645,7 @@ def _start_batch(handler, data):
 
     OVERRIDE_KEYS = (
         "category", "subject_path", "slots", "selling_points", "light", "camera",
-        "bg", "ratio", "narrative", "motif_name", "motif_path", "user_prompt",
+        "bg", "ratio", "slot_ratios", "narrative", "motif_name", "motif_path", "user_prompt",
         "slot_refs", "camera_refs", "light_refs", "bg_refs", "motif_refs",
     )
 
@@ -1127,6 +1131,7 @@ class Handler(BaseHTTPRequestHandler):
         narrative_label = (figures.NARRATIVES.get(narrative) or {}).get("label", narrative)
         camera = data.get("camera") or "front"
         ratio = data.get("ratio")
+        slot_ratios = data.get("slot_ratios") or {}
         slots = data.get("slots") or figures.DEFAULT_SLOTS
         bg = data.get("bg") or ""
         allowed = next((c["points"] for c in pipeline.CATEGORIES if c["key"] == category), [])
@@ -1158,7 +1163,10 @@ class Handler(BaseHTTPRequestHandler):
             if progress:
                 progress(idx - 1, total, figures.SLOTS[slot]["label"])
             try:
-                size = figures.size_for(slot, ratio if slot in ("hero", "selling", "detail", "size", "gift") else None)
+                # 逐构图取画幅：前端每一行都带自己的选择，没带时才退回全局 ratio。
+                picked = slot_ratios.get(slot) or (
+                    ratio if slot in ("hero", "selling", "detail", "size", "gift") else None)
+                size = figures.size_for(slot, picked)
                 out_png, place, v, note, scene = self._render_one(
                     provider, slot, subj, data, category, light, size)
                 fn = "%s_%s_%s_%02d.jpg" % (sku, figures.safe_name(figures.SLOTS[slot]["label"]),
@@ -1170,7 +1178,7 @@ class Handler(BaseHTTPRequestHandler):
                 img.save(fp, "JPEG", quality=94)
                 items.append({
                     "slot": slot, "label": figures.SLOTS[slot]["label"],
-                    "ratio": figures.SLOTS[slot]["ratio"], "size": img.size,
+                    "ratio": picked or figures.SLOTS[slot]["ratio"], "size": img.size,
                     "file": fp, "name": fn, "url": _url_for(fp),
                     "scene": scene, "provider": note, "verify": v,
                 })
@@ -1185,6 +1193,7 @@ class Handler(BaseHTTPRequestHandler):
             "narrative_label": narrative_label,
             "camera": camera,
             "light": light, "ratio": ratio or "1:1",
+            "slot_ratios": {slot: slot_ratios[slot] for slot in slots if slot in slot_ratios},
             "bg": bg,
             "subject_path": _rel_for(product),
             # 多主体一并存档，刷新 / 载入历史单时能还原完整的主体组。
@@ -1234,7 +1243,8 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:
             return self._send(400, {"error": str(e)})
         try:
-            size = figures.size_for(slot, record.get("ratio"))
+            picked = (record.get("slot_ratios") or {}).get(slot) or record.get("ratio")
+            size = figures.size_for(slot, picked)
             out_png, place, v, note, scene = self._render_one(
                 provider, slot, subj, record, record.get("category") or "ceramic",
                 record.get("light") or "natural", size, force_lock=lock)
@@ -1253,7 +1263,7 @@ class Handler(BaseHTTPRequestHandler):
             img = _cover_resize(img, tuple(size))
         img.save(path, "JPEG", quality=94)
         item = {"slot": slot, "label": figures.SLOTS[slot]["label"],
-                "ratio": figures.SLOTS[slot]["ratio"], "size": img.size,
+                "ratio": picked or figures.SLOTS[slot]["ratio"], "size": img.size,
                 "file": path, "name": fn, "url": _url_for(path),
                 "scene": scene, "provider": note, "verify": v}
         record["items"] = [item if it.get("slot") == slot else it for it in record.get("items", [])]

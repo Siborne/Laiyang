@@ -262,7 +262,7 @@ def size_for(slot, ratio=None):
 
 
 def slot_prompt(slot, light="natural", extra="", narrative="standard", camera="front",
-                scene_suffix=True):
+                scene_suffix=True, ratio=None):
     """图位对应的构图要求，拼到场景 prompt 后面。
 
     scene_suffix=False 用于「用户已选背景」的情况：叙事只给气质词，不再重复
@@ -273,12 +273,14 @@ def slot_prompt(slot, light="natural", extra="", narrative="standard", camera="f
         "selling": "电商卖点图构图，商品略偏左，右侧留出三行文字安全区，背景干净，无文字。",
     "detail": "电商细节图构图，微距贴近商品局部：只拍釉面、纹样、口沿或工艺接缝，"
               "占满画面，浅景深虚化背景，不要拍完整商品，无文字。",
-        "scene_34": "电商竖版场景图构图，商品置于真实使用情境中，3:4 竖幅，下部留白，无文字。",
-        "scene_169": "电商横幅场景图构图，商品偏右，左侧留出标题区，16:9 横幅，无文字。",
+        "scene_34": "电商竖版场景图构图，商品置于真实使用情境中，{ratio} 竖幅，下部留白，无文字。",
+        "scene_169": "电商横幅场景图构图，商品偏右，左侧留出标题区，{ratio} 横幅，无文字。",
         "size": "电商尺寸对比图构图，商品正视完整呈现，旁边留出参照物与标注位置，浅灰背景，无文字。",
         "gift": "电商礼盒图构图，商品与礼盒、绸带同框，暖光，礼赠氛围，无文字。",
         "long": "电商详情长图首屏构图，商品与场景上下延展，750 宽，无文字。",
     }.get(slot, "")
+    # 画幅改成逐构图可选后，提示词必须跟着实际画幅走，不能写死 3:4 / 16:9。
+    base = base.replace("{ratio}", ratio or SLOTS.get(slot, {}).get("ratio", "1:1"))
     light_txt = LIGHTS.get(light, LIGHTS["natural"])["suffix"]
     nar = NARRATIVES.get(narrative, NARRATIVES["standard"])
     narrative_txt = nar["suffix"] if scene_suffix else "整体气质：%s，%s。" % (

@@ -166,6 +166,29 @@ img{display:block}
   background:var(--zhu);color:#fff;font-size:9px;display:none;place-items:center}
 .slot[aria-pressed="true"] .slot-check{display:grid}
 
+/* 构图已选列表：缩略图 + 名称 + 逐行画幅 + 删除，参考 posewear 的已选姿势列表。 */
+.slot-list{display:flex;flex-direction:column;gap:6px;padding:0 13px 12px}
+.slot-row{display:flex;align-items:center;gap:9px;padding:6px 7px;border-radius:var(--r-sm);
+  background:#FAF6ED;border:1px solid var(--line-2)}
+.slot-row:hover{border-color:var(--ink-4);background:#FDFAF4}
+.slot-row-thumb{width:52px;height:52px;flex:0 0 52px;border-radius:6px;background:#EFE7D8;
+  overflow:hidden;display:grid;place-items:center}
+.slot-row-thumb img{width:100%;height:100%;object-fit:cover}
+.slot-row-thumb i{font-style:normal;font-size:10px;color:var(--ink-3)}
+.slot-row-tx{min-width:0;flex:1}
+.slot-row-tx b{display:block;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.slot-row-tx small{display:block;font-size:10px;color:var(--ink-3);margin-top:2px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.slot-row-ratio{flex:0 0 auto}
+.slot-row-ratio select{height:28px;border:1px solid var(--line);border-radius:6px;background:#fff;
+  padding:0 4px;font-size:11px;color:var(--ink-2)}
+.slot-row-ratio select:disabled{background:#F2ECE0;color:var(--ink-3)}
+.slot-row-x{width:22px;height:22px;flex:0 0 22px;border-radius:50%;border:none;background:#EDE6D8;
+  color:var(--ink-3);font-size:12px;line-height:1;display:grid;place-items:center;transition:.14s}
+.slot-row-x:hover{background:var(--zhu);color:#fff}
+.slot-empty{font-size:11px;color:var(--ink-3);line-height:1.6;padding:9px 10px;border-radius:var(--r-sm);
+  background:#FAF6ED;border:1px dashed var(--line)}
+
 /* 素材槽：点开进卡片选择器 */
 .lib-slots{display:grid;gap:6px;padding:0 13px}
 .lib-slot{display:flex;align-items:center;gap:9px;border:1px solid var(--line);border-radius:var(--r-sm);

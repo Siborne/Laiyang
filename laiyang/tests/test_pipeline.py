@@ -324,6 +324,28 @@ class ApiTests(unittest.TestCase):
         self.assertTrue(r["record"]["sku"], "留空时必须有默认前缀")
         self.assertTrue(r["items"][0]["name"].startswith(r["record"]["sku"]))
 
+    def test_per_slot_ratio_overrides_global(self):
+        """构图区每行都能单独选画幅：同一批里主图 16:9、细节图 3:4 要各出各的尺寸。
+
+        以前只有一个全局 ratio，用户改一行会把整批都改掉；这条保护逐构图画幅
+        真的进到出图尺寸和存档记录里。
+        """
+        st = self.get("/api/state")
+        cat = st["categories"][0]
+        subj = next(s for s in cat["subjects"] if s["alpha"])
+        r = self.post("/api/order", {
+            "category": cat["key"], "slots": ["hero", "detail"], "provider": "mock",
+            "camera": "front", "light": "natural", "narrative": "standard",
+            "bg": "studio-white", "subject_path": subj["rel"],
+            "selling_points": cat["points"][:1],
+            "slot_ratios": {"hero": "16:9", "detail": "3:4"},
+        })
+        self.assertTrue(r["ok"])
+        by_slot = {it["slot"]: it for it in r["items"]}
+        self.assertEqual(by_slot["hero"]["size"], [1280, 720])
+        self.assertEqual(by_slot["detail"]["size"], [960, 1280])
+        self.assertEqual(r["record"]["slot_ratios"], {"hero": "16:9", "detail": "3:4"})
+
     def test_library_has_ai_presets(self):
         """机位/光位/背景/纹样都应有成组预设图，而不是只有文字。"""
         lib = self.get("/api/state")["library"]
