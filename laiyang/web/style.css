@@ -237,66 +237,55 @@ textarea#userPrompt:focus{outline:none;border-color:var(--zhu);box-shadow:0 0 0 
 .board.space{cursor:grab}
 .board.space *{cursor:grab!important}
 /* 无限画布：translate 负责平移，scale 负责缩放；不再依赖滚动条。 */
-.zoom-layer{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform;pointer-events:none}
+.zoom-layer{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform;pointer-events:none;z-index:2}
 .nodes{position:absolute;left:0;top:0;min-height:600px;pointer-events:none}
-.node{position:absolute;width:214px;background:#fff;border:1px solid var(--line);border-radius:var(--r-md);
-  padding:8px;box-shadow:var(--sh);cursor:grab;touch-action:none;user-select:none;pointer-events:auto}
-.node.dragging{cursor:grabbing;box-shadow:var(--sh-2);z-index:20}
+/* 节点 = posewear 式卡片：4:5 图片区 + 下方标题 / 副标题，没有外框，靠留白分隔。 */
+.node{position:absolute;width:200px;background:transparent;border:none;padding:0;
+  cursor:grab;touch-action:none;user-select:none;pointer-events:auto;
+  transition:transform .25s cubic-bezier(.16,1,.3,1)}
+.node:hover{transform:translateY(-2px)}
+.node.dragging{cursor:grabbing;z-index:20;transform:none}
 .node.dragging *{cursor:grabbing!important}
 body.node-dragging{cursor:grabbing}
 body.node-dragging *{cursor:grabbing!important;user-select:none!important}
-.node.folded{width:172px}
-.node.folded .n-body{display:none}
-.n-head{display:flex;align-items:center;gap:5px;margin-bottom:7px}
-.n-no{background:var(--ink);color:#fff;font-size:9px;width:15px;height:15px;border-radius:4px;
-  display:grid;place-items:center;flex:0 0 15px;font-weight:600}
-.n-no.zhu{background:var(--zhu)}
-.n-title{font-size:11px;color:var(--ink-2);letter-spacing:.6px;flex:1;cursor:grab}
-.n-fold,.n-del{width:24px;height:24px;border-radius:5px;border:none;background:#F2ECE0;color:var(--ink-3);
-  font-size:12px;line-height:1;display:grid;place-items:center;flex:0 0 24px;transition:.14s;
-  position:relative}
-/* 画布节点很密，视觉尺寸保持 24px，但把可点区域向外扩到 34px，避免点空。 */
-.n-fold::after,.n-del::after{content:"";position:absolute;inset:-5px}
-.n-fold:hover,.n-del:hover{transform:scale(1.06)}
-.n-fold:hover{background:#E7DFCF;color:var(--ink)}
-.n-del:hover{background:var(--zhu);color:#fff}
-.n-body{border-radius:7px;background:#FAF6ED;display:grid;place-items:center;min-height:96px;overflow:hidden;padding:6px}
-.n-img{width:100%;height:96px;display:grid;place-items:center;overflow:hidden;border-radius:5px}
-/* 图片必须吃掉原生拖拽：否则按住图片拖动会变成浏览器拖图，节点跟不动。 */
-.n-img img{max-width:100%;max-height:96px;object-fit:contain;border-radius:5px;
+.node.folded{width:176px}
+/* 图片区：圆角 16px、4:5 比例，和 posewear 的 .ph 一致。 */
+.n-shot{position:relative;width:100%;aspect-ratio:4/5;border-radius:16px;overflow:hidden;
+  background:#F3EDE3;display:grid;place-items:center;
+  box-shadow:0 0 0 1px rgba(60,44,24,.06),0 1px 2px rgba(60,44,24,.06);transition:box-shadow .3s}
+.node:hover .n-shot{box-shadow:0 10px 26px rgba(60,44,24,.12)}
+.n-shot img{width:100%;height:100%;object-fit:cover;display:block;
   -webkit-user-drag:none;user-drag:none;pointer-events:none}
-.n-img i{font-style:normal;font-size:11px;color:var(--ink-4)}
-.n-chips{display:flex;flex-wrap:wrap;gap:3px;align-content:flex-start;width:100%;min-height:60px}
-.n-big{font-size:22px;letter-spacing:2px;text-align:center;line-height:1.4}
-.node-slot{font-size:9.5px;color:var(--ink-2);background:#fff;border:1px solid var(--line);
-  border-radius:3px;padding:2px 5px;line-height:1.4}
-.node-slot i{font-style:normal;color:var(--ink-4);margin-left:3px;font-size:8.5px}
-.n-cap{margin-top:5px;font-size:10px;color:var(--ink-3);line-height:1.45;text-align:center;
-  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
-.n-cap b{color:var(--zhu)}
-.node.out{border-color:var(--zhu);box-shadow:0 0 0 1px rgba(179,58,43,.16),var(--sh-2)}
-.node.out .n-body{background:repeating-linear-gradient(135deg,#FDF7F5 0 8px,#FBF1EE 8px 16px)}
-/* SVG 本身不吃事件；只有透明粗线接点击，否则整层会挡住节点。 */
-/* 连线层在节点层之上，但只有 16px 透明命中带吃事件；节点仍可正常拖动。 */
-/* 连线层在节点之上，但不能盖住工具栏：工具栏 z-index 更高。 */
-svg.wire{position:absolute;left:0;top:0;pointer-events:none;overflow:visible;z-index:3;
+.n-shot i{font-style:normal;font-size:12px;color:var(--ink-4)}
+.n-badge{position:absolute;left:10px;top:10px;font-size:11px;font-weight:600;color:#fff;
+  background:rgba(24,20,16,.62);backdrop-filter:blur(6px);
+  padding:3px 9px;border-radius:99px;letter-spacing:.5px}
+.n-badge.zhu{background:var(--zhu)}
+/* 卡片操作：默认半透明，悬停才完全显现，避免盖住图片。 */
+.n-acts{position:absolute;right:8px;top:8px;display:flex;gap:4px;opacity:0;transition:.18s}
+.node:hover .n-acts,.node.dragging .n-acts{opacity:1}
+.n-fold,.n-del{width:26px;height:26px;border-radius:99px;border:none;
+  background:rgba(255,255,255,.92);color:#6B5B45;font-size:13px;line-height:1;
+  display:grid;place-items:center;transition:.14s;box-shadow:0 1px 4px rgba(60,44,24,.14)}
+.n-fold:hover{background:#fff;color:var(--ink)}
+.n-del:hover{background:var(--zhu);color:#fff}
+.n-info{padding:10px 2px 0;min-width:0}
+.n-title{font-size:13.5px;font-weight:600;color:var(--ink);line-height:1.4;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.n-sub{font-size:11px;color:var(--ink-3);line-height:1.5;margin-top:2px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 输出卡片：朱红描边 + 斜纹底，和图集批次卡保持同一套语言。 */
+.node.out .n-shot{background:repeating-linear-gradient(135deg,#FDF7F5 0 9px,#FBF1EE 9px 18px);
+  box-shadow:0 0 0 2px rgba(179,58,43,.55),0 10px 26px rgba(179,58,43,.12)}
+.n-out-num{font-family:var(--serif,serif);font-size:56px;line-height:1;color:var(--zhu)}
+/* 连线：直角汇流，细虚线，压在卡片下方，不接事件。 */
+svg.wire{position:absolute;left:0;top:0;pointer-events:none;overflow:visible;z-index:1;
   transform-origin:0 0;will-change:transform;clip-path:inset(0)}
-/* SVG 的 pointer-events:none 会让子元素也失效；这里把命中层单独恢复。 */
-svg.wire path.hit{pointer-events:stroke}
-svg.wire path{fill:none;stroke:#D6C9B6;stroke-width:1.5;stroke-dasharray:5 5}
-svg.wire path.sel{stroke:var(--zhu);stroke-width:2.4;stroke-dasharray:none}
-svg.wire path.temp{stroke:var(--zhu);stroke-width:2;stroke-dasharray:4 4}
-/* 细线不好点，叠一条透明粗线专门接事件。 */
-/* 命中判定由 JS 按距离计算，透明粗线只负责让整层可点。 */
-svg.wire path.hit{stroke:transparent;stroke-width:16;stroke-dasharray:none;pointer-events:stroke;cursor:pointer}
-svg.wire circle{fill:var(--zhu);pointer-events:none}
-/* 节点端口：从右侧拖出、拖到左侧接入。 */
-.n-port{position:absolute;top:50%;width:12px;height:12px;margin-top:-6px;border-radius:50%;
-  background:#fff;border:1.5px solid #C9B99F;z-index:7;cursor:crosshair;transition:.12s}
-.n-port.in{left:-7px}
-.n-port.out{right:-7px}
-.n-port:hover{background:var(--zhu);border-color:var(--zhu);transform:scale(1.25)}
-.node.out .n-port.in{background:var(--zhu);border-color:var(--zhu)}
+svg.wire path{fill:none;stroke:#B9A487;stroke-width:1.5;stroke-dasharray:4 5;
+  stroke-linecap:round;stroke-linejoin:round}
+svg.wire path.bus{stroke:#A99172;stroke-width:1.7;stroke-dasharray:none}
+/* 出线口小圆点：让「卡片 → 输出」的汇流读起来有起点。 */
+svg.wire circle.port{fill:#A99172;stroke:none}
 /* 拖动吸附参考线：只在拖动时出现，松手即消失。 */
 .guide{position:absolute;pointer-events:none;z-index:3;opacity:0;transition:opacity .1s}
 .guide.on{opacity:1}
@@ -1027,7 +1016,7 @@ body.lb-open{overflow:hidden}
     display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:56px 16px 16px}
   .node{position:static;width:auto;cursor:default}
   .node .n-title,.node{cursor:default}
-  svg.wire,.drag-tip,.n-port{display:none}
+  .drag-tip{display:none}
   .cta{position:static}
   .shelf-wrap{grid-template-columns:1fr}
 }

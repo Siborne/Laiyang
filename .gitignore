@@ -25,6 +25,7 @@ Thumbs.db
 _*.py
 _*.js
 _*.png
+.tmp-shot/
 node_modules/
 package.json
 package-lock.json

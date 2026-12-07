@@ -288,7 +288,7 @@ def _ref_set(data, slot):
 
     顺序固定，前端和提示词都用同一套编号，避免「传了但没用上」。
     图位是构图，背景是环境空镜，两者分开：这是「姿势 vs 场景」的对应关系。
-    ref_order 是用户在画布上连线的顺序；给了就按它排，没给的节点不进图。
+    画布不参与排序：选了哪些参考就送哪些，顺序始终由这里决定。
     """
     refs = []
     slot_refs = data.get("slot_refs") or {}
@@ -338,35 +338,6 @@ def _ref_set(data, slot):
         if r:
             rest.append(r)
 
-    # 连线顺序：前端传 [{kind:'slot',key:'hero'}, {kind:'camera'}, {kind:'extra',rel:'…'}]。
-    # 只保留真正连到输出的节点；没连线时不限制（兼容旧存档与接口调用）。
-    order = data.get("ref_order")
-    if isinstance(order, list) and order:
-        pool = {r["role"]: [] for r in rest}
-        for r in rest:
-            pool.setdefault(r["role"], []).append(r)
-        picked = []
-        for item in order:
-            if not isinstance(item, dict):
-                continue
-            kind = str(item.get("kind") or "")
-            if kind == "slot":
-                slot_key = item.get("key")
-                for r in pool.get("slot", []):
-                    if r.get("slot") == slot_key and r not in picked:
-                        picked.append(r)
-            elif kind == "extra":
-                rel = item.get("rel")
-                for r in pool.get("extra", []):
-                    if r.get("path") == rel and r not in picked:
-                        picked.append(r)
-                        break
-            else:
-                for r in pool.get(kind, []):
-                    if r not in picked:
-                        picked.append(r)
-        if picked:
-            rest = picked
     refs.extend(rest)
     return refs
 

@@ -56,11 +56,8 @@ const S = {
   nodes: [],
   // 节点坐标单独存一份：刷新后位置不丢，新增节点也不会踩到旧位置。
   nodePos: {},
-  // 画布连线：{from,to}。连线决定参考图送进模型的顺序，断开即不送。
-  edges: [],
-  selEdge: '',
-  // 用户手动改过连线后，不再自动把新节点接回输出。
-  wireTouched: false,
+  // 是否已经做过首次分层落位：只影响第一次进工作台，之后一律尊重用户摆放。
+  tidied: false,
   folded: new Set(),
   pickKind: '',
   jobId: '',
@@ -153,7 +150,10 @@ function renderCats() {
 }
 
 function pickCategory(key, silent) {
-  if (key === S.cat) return;
+  // 首次启动时 S.cat 已经是默认品类，但主体还没选；不能因为品类相同就提前返回，
+  // 否则首屏会停在「未选择主体」。
+  const sameCat = key === S.cat && !!curSubject();
+  if (sameCat) return;
   S.cat = key;
   const c = curCat();
   if (!c) return;
@@ -522,7 +522,12 @@ const NODE_DEF = {
 };
 
 // 画布是无限工作区，节点用像素坐标，数量变多也不会互相压住。
-const NODE_W = 214, NODE_GAP_X = 22, ROW_H = 196, PAD_X = 16, PAD_Y = 58;
+// 卡片按 posewear 的比例做：4:5 图片区 + 下方两行文字，整体更接近素材卡片。
+// ROW_H 是行距：卡片本体约 298px（4:5 图 + 两行文字），留出 24px 行间空隙。
+// 间距 22：1440 宽屏下画布约 696px，正好排 2 列卡片 + 1 列输出（3×200 + 2×22 + 32 = 676）。
+const NODE_W = 200, NODE_GAP_X = 22, ROW_H = 322, PAD_X = 16, PAD_Y = 58;
+// 卡片实际高度 ≈ 图 250 + 文字 46；折叠态只剩图片区 220。
+const CARD_W = NODE_W, CARD_H = 296, CARD_FOLD_W = 176, CARD_FOLD_H = 220;
 
 // 列数跟着画布实际宽度走：宽屏三列，窄屏两列，不产生横向滚动。
 function gridCols() {
@@ -532,50 +537,56 @@ function gridCols() {
   return Math.max(1, Math.floor((w - PAD_X * 2 + NODE_GAP_X) / (NODE_W + NODE_GAP_X)));
 }
 
-// 「整理」= 按连线方向分层：素材在左，输出在右。
-// 左列放商品主体，中间一列放各类参考（构图 / 机位 / 光位 / 背景 / 纹样），
-// 最右一列放「成套输出」。这样整理后的排布和连线的阅读方向一致。
+// 左侧参考只占前面的列，最后一列留给「成套输出」，所以可用的网格列要减一。
+function gridMaxCols() {
+  return Math.max(1, gridCols() - 1);
+}
+
+// 输出节点固定落在最右一列、垂直居中于参考网格。
+function outputSlot(refCount) {
+  const g = gridMaxCols();
+  const rows = Math.max(1, Math.ceil(refCount / g));
+  return { x: PAD_X + g * (NODE_W + NODE_GAP_X), y: PAD_Y + Math.floor((rows - 1) / 2) * ROW_H };
+}
+
+// 「整理」= 左侧按 01、02、03 的顺序铺成规整网格，右侧单独放一个输出。
+// 输出独占一列并垂直居中，所有参考从左侧汇入它，读起来就是「一堆素材 → 一套图」。
 function layoutNodes(list = S.nodes) {
   const cols = gridCols();
   // 画布还没显示（宽度 0）时不排布，等切到工作台再按真实列数落位。
   if (!cols) return;
-  const order = ['subject', 'slot', 'camera', 'light', 'bg', 'motif', 'output'];
+  const colW = NODE_W + NODE_GAP_X;
+  const order = ['subject', 'slot', 'camera', 'light', 'bg', 'motif'];
   const rank = k => {
     const i = order.indexOf(k);
     return i < 0 ? order.length : i;
   };
-  const sorted = list.slice().sort((a, b) => rank(a.kind) - rank(b.kind));
+  const refs = list.filter(n => n.kind !== 'output')
+    .slice().sort((a, b) => rank(a.kind) - rank(b.kind));
+  const outs = list.filter(n => n.kind === 'output');
 
-  // 列数不够（≤2 列）时按顺序填满网格：主体 → 参考 → 输出。
-  // 输出自然落在最后一格（右下角），既紧凑又保持「输出在右」的阅读方向。
-  if (cols < 3) {
-    sorted.forEach((n, i) => {
-      n.x = PAD_X + (i % cols) * (NODE_W + NODE_GAP_X);
-      n.y = PAD_Y + Math.floor(i / cols) * ROW_H;
-    });
-    return;
-  }
-
-  const left = sorted.filter(n => n.kind === 'subject');
-  const out = sorted.filter(n => n.kind === 'output');
-  const refs = sorted.filter(n => n.kind !== 'subject' && n.kind !== 'output');
-  // 参考列数：总列数减掉「主体列」和「输出列」，至少 1 列。
-  const refCols = Math.max(1, cols - 2);
-  const colW = NODE_W + NODE_GAP_X;
-
-  left.forEach((n, i) => {
-    n.x = PAD_X;
-    n.y = PAD_Y + i * ROW_H;
-  });
+  // 左侧网格：列数按画布宽度算，但要给输出列留出一列的位置。
+  const gridMax = gridMaxCols();
   refs.forEach((n, i) => {
-    n.x = PAD_X + colW * (1 + (i % refCols));
-    n.y = PAD_Y + Math.floor(i / refCols) * ROW_H;
+    n.x = PAD_X + (i % gridMax) * colW;
+    n.y = PAD_Y + Math.floor(i / gridMax) * ROW_H;
   });
-  // 输出放在参考区右侧、垂直居中，连线的汇聚点更直观。
-  const refRows = Math.max(1, Math.ceil(refs.length / refCols));
-  out.forEach((n, i) => {
-    n.x = PAD_X + colW * (1 + refCols);
-    n.y = PAD_Y + Math.floor((refRows - 1) / 2) * ROW_H + i * ROW_H;
+
+  // 右侧输出：独占一列，垂直居中于左侧网格。
+  const slot = outputSlot(refs.length);
+  outs.forEach((n, i) => {
+    n.x = slot.x;
+    n.y = slot.y + i * ROW_H;
+  });
+}
+
+// 整理 / 拖拽后把坐标写回 nodePos：renderNodes 会从 nodePos 恢复位置，
+// 不同步就会出现「点了整理但节点弹回原处」。
+function commitNodePos() {
+  S.nodes.forEach(n => {
+    if (Number.isFinite(n.x) && Number.isFinite(n.y)) {
+      S.nodePos[n.id] = { x: Math.round(n.x), y: Math.round(n.y) };
+    }
   });
 }
 
@@ -613,50 +624,8 @@ function slotKeys() {
 
 // 节点 = 当前真实生效的参考。面板是唯一数据源：
 // 选了才有节点，取消选择节点消失，删节点等于取消选择。
-// 连线顺序：从输出节点反向遍历，越靠上的入线越先送进模型。
-// 没连到输出的节点仍然显示，但不参与本次出图。
-// 返回的是「角色 + key」，后端据此过滤与排序，不依赖节点 id 的字符串格式。
-function connectedRefSpec() {
-  const out = S.nodes.find(n => n.kind === 'output');
-  if (!out) return [];
-  // 同一目标的多条入线按节点的屏幕纵向位置排：越靠上的越先送。
-  const byTo = new Map();
-  (S.edges || []).forEach(e => {
-    if (!byTo.has(e.to)) byTo.set(e.to, []);
-    byTo.get(e.to).push(e.from);
-  });
-  byTo.forEach((list, to) => {
-    list.sort((a, b) => {
-      const na = S.nodes.find(n => n.id === a);
-      const nb = S.nodes.find(n => n.id === b);
-      return (na?.y ?? 0) - (nb?.y ?? 0) || (na?.x ?? 0) - (nb?.x ?? 0);
-    });
-  });
-  const seen = new Set();
-  const ordered = [];
-  const walk = id => {
-    (byTo.get(id) || []).forEach(from => {
-      if (seen.has(from)) return;
-      seen.add(from);
-      walk(from);
-      const node = S.nodes.find(n => n.id === from);
-      if (!node || node.kind === 'output') return;
-      if (node.kind === 'subject') {
-        ordered.push({ kind: 'subject' });
-      } else if (node.kind === 'slot') {
-        ordered.push({ kind: 'slot', key: node.slot });
-      } else if (node.kind === 'ref') {
-        const r = (S.extraRefs || []).find(x => x.id === node.refId);
-        if (r) ordered.push({ kind: 'extra', rel: r.rel });
-      } else {
-        ordered.push({ kind: node.kind });
-      }
-    });
-  };
-  walk(out.id);
-  return ordered;
-}
-
+// 送图顺序由后端按固定职责顺序决定（主体 → 构图 → 机位 → 光位 → 背景 → 纹样），
+// 画布上只画装饰性连线，不需要用户手动接线。
 function syncNodes() {
   const keep = new Map(S.nodes.map(n => [n.id, n]));
   const next = [];
@@ -683,12 +652,19 @@ function syncNodes() {
   });
   // 新节点落到第一个空网格位；已有节点保留用户拖过的位置。
   const occupied = new Set(next.filter(n => n.x != null).map(n => Math.round(n.x) + ':' + Math.round(n.y)));
-  const cols = gridCols();
+  const cols = gridMaxCols();
   // 画布还没显示（宽度 0，比如首屏在素材库）时不落位：
   // 否则会按 1 列竖着堆，切到工作台后再也不会自动摆正。
-  if (!cols) { S.nodes = next; return; }
+  if (!gridCols()) { S.nodes = next; return; }
+  // 输出节点不参与网格排队，固定在最右一列居中。
+  const refCount = next.filter(n => n.kind !== 'output').length;
+  const slot = outputSlot(refCount);
   let cell = 0;
   next.forEach(n => {
+    if (n.kind === 'output') {
+      if (n.x == null) { n.x = slot.x; n.y = slot.y; }
+      return;
+    }
     if (n.x != null) return;
     while (cell < 200) {
       const x = PAD_X + (cell % cols) * (NODE_W + NODE_GAP_X);
@@ -698,63 +674,71 @@ function syncNodes() {
       if (!occupied.has(key)) { n.x = x; n.y = y; occupied.add(key); break; }
     }
   });
-  // 新节点默认接回输出；用户手动改过连线后就不再自动接管。
-  const ids = new Set(next.map(n => n.id));
-  S.edges = (S.edges || []).filter(e => ids.has(e.from) && ids.has(e.to));
-  if (!S.wireTouched) {
-    const out = next.find(n => n.kind === 'output');
-    if (out) {
-      next.forEach(n => {
-        if (n.kind === 'output') return;
-        if (!S.edges.some(e => e.from === n.id && e.to === out.id)) {
-          S.edges.push({ from: n.id, to: out.id });
-        }
-      });
-    }
-  }
   S.nodes = next;
 }
 
+// 卡片图片区：只负责图，文字信息统一交给下面的 nodeMeta()。
+// 这样布局和 posewear 一致：图在上、标题/副标题在下，角标叠在图上。
 function nodeBody(n) {
   if (n.kind === 'subject') {
     const subj = curSubject();
-    return `<div class="n-img">${subj ? `<img src="${imgUrl(subj.rel)}" alt="商品主体">` : '<i>未选择</i>'}</div>
-      <div class="n-cap">${subj ? esc(subj.label) : '请选择商品'}</div>`;
+    return subj ? `<img src="${imgUrl(subj.rel)}" alt="商品主体">` : '<i>未选择</i>';
   }
   if (n.kind === 'slot') {
     const s = ((S.state || {}).slots || []).find(x => x.key === n.slot) || {};
     const rel = slotPreset(s) || findIn(lib().slots, n.slot).rel;
-    return `<div class="n-img">${rel ? `<img src="${imgUrl(rel)}" alt="${esc(s.label || '')}">` : '<i>无构图预览</i>'}</div>
-      <div class="n-cap">${esc(s.label || n.slot)}<b> ${esc(s.ratio || '')}</b></div>`;
+    return rel ? `<img src="${imgUrl(rel)}" alt="${esc(s.label || '')}">` : '<i>无构图预览</i>';
   }
   if (n.kind === 'camera' || n.kind === 'light' || n.kind === 'bg') {
     const L = lib();
     const map = { camera: L.cameras, light: L.lights, bg: L.backgrounds };
     const keyMap = { camera: S.camera, light: S.light, bg: S.bg };
     const custom = { camera: S.cameraRefs, light: S.lightRefs, bg: S.bgRefs };
-    if (!keyMap[n.kind]) {
-      return `<div class="n-img"><i>已移除</i></div><div class="n-cap">点「＋ 节点」重新加入</div>`;
-    }
+    if (!keyMap[n.kind]) return '<i>已移除</i>';
     const it = findIn(map[n.kind], keyMap[n.kind]);
     const rel = custom[n.kind][keyMap[n.kind]]
       || (n.kind === 'camera' ? camRel(it) : n.kind === 'light' ? lightRel(it) : it.rel);
-    return `<div class="n-img">${rel ? `<img src="${imgUrl(rel)}" alt="${esc(it.label || '')}">` : '<i>未选择</i>'}</div>
-      <div class="n-cap">${esc(it.label || '未选择')}</div>`;
+    return rel ? `<img src="${imgUrl(rel)}" alt="${esc(it.label || '')}">` : '<i>未选择</i>';
   }
   if (n.kind === 'motif') {
     const it = findIn(lib().motifs, S.motif);
     const rel = S.motifPath || it.rel;
-    return `<div class="n-img">${rel ? `<img src="${imgUrl(rel)}" alt="${esc(S.motif)}">` : '<i>未选择</i>'}</div>
-      <div class="n-cap">${esc(S.motif)}</div>`;
+    return rel ? `<img src="${imgUrl(rel)}" alt="${esc(S.motif)}">` : '<i>未选择</i>';
   }
   if (n.kind === 'ref') {
     const r = (S.extraRefs || []).find(x => x.id === n.refId);
-    if (!r) return '<div class="n-img"><i>已移除</i></div><div class="n-cap">参考图已删除</div>';
-    return `<div class="n-img"><img src="${imgUrl(r.rel)}" alt="${esc(r.label || '参考图')}"></div>
-      <div class="n-cap">${esc(r.label || '参考图')}</div>`;
+    if (!r) return '<i>已移除</i>';
+    return `<img src="${imgUrl(r.rel)}" alt="${esc(r.label || '参考图')}">`;
   }
-  return `<div class="n-big serif">${S.slots.size}</div>
-    <div class="n-cap">张 · 1 套图</div>`;
+  // 输出卡片：不铺图，用数量做视觉主体。
+  return `<div class="n-out-num">${S.slots.size}</div>`;
+}
+
+// 卡片副标题：说明这张卡片「是什么、会怎么用」，替代原来压在图上的一行小字。
+function nodeMeta(n) {
+  if (n.kind === 'subject') {
+    const subj = curSubject();
+    return subj ? '商品主体 · 全图锚定' : '请选择商品';
+  }
+  if (n.kind === 'slot') {
+    const s = ((S.state || {}).slots || []).find(x => x.key === n.slot) || {};
+    return [s.ratio, s.layout].filter(Boolean).join(' · ') || '构图参考';
+  }
+  if (n.kind === 'camera') {
+    const it = findIn(lib().cameras, S.camera);
+    return it?.group ? '机位 · ' + it.group : '机位参考';
+  }
+  if (n.kind === 'light') {
+    const it = findIn(lib().lights, S.light);
+    return it?.group ? '光位 · ' + it.group : '光位参考';
+  }
+  if (n.kind === 'bg') {
+    const it = findIn(lib().backgrounds, S.bg);
+    return it?.group ? '背景 · ' + it.group : '背景空镜';
+  }
+  if (n.kind === 'motif') return '纹样 · 印在器表';
+  if (n.kind === 'ref') return '补充参考 · 自定义上传';
+  return '成套输出 · 点「发样」生成';
 }
 
 function renderNodes() {
@@ -770,7 +754,7 @@ function renderNodes() {
   const cols = Math.max(1, colsNow);
   // 画布高度要容纳最靠下的节点（用户可能把节点拖到别处），不能只按行数算。
   const rows = Math.max(1, Math.ceil(S.nodes.length / cols),
-    Math.ceil((Math.max(0, ...S.nodes.map(n => (n.y || 0) + 120)) - PAD_Y) / ROW_H));
+    Math.ceil((Math.max(0, ...S.nodes.map(n => (n.y || 0) + CARD_H)) - PAD_Y) / ROW_H));
   // 宽度同样按最靠右的节点撑开，栏宽收窄时节点不会被挤到画布外。
   const gridW = PAD_X * 2 + cols * NODE_W + (cols - 1) * NODE_GAP_X;
   const needW = Math.max(0, ...S.nodes.map(n => (n.x || 0) + NODE_W + PAD_X));
@@ -799,17 +783,21 @@ function renderNodes() {
     const removable = n.kind !== 'output' && n.kind !== 'subject';
     const x = n.x;
     const y = n.y;
+    const meta = nodeMeta(n);
     return `<div class="node ${n.kind === 'output' ? 'out' : ''} ${folded ? 'folded' : ''}"
         data-id="${n.id}" data-kind="${n.kind}" style="left:${Math.round(x)}px;top:${Math.round(y)}px">
-      ${n.kind === 'subject' ? '' : `<span class="n-port in" data-port="in" data-id="${n.id}" title="接入连线"></span>`}
-      ${n.kind === 'output' ? '' : `<span class="n-port out" data-port="out" data-id="${n.id}" title="从这里拖出连线"></span>`}
-      <div class="n-head">
-        ${no ? `<span class="n-no ${n.kind === 'output' ? 'zhu' : ''}">${no}</span>` : ''}
-        <span class="n-title">${esc(title)}</span>
-        <button class="n-fold" data-fold="${n.id}" title="${folded ? '展开' : '折叠'}">${folded ? '＋' : '－'}</button>
-        ${removable ? `<button class="n-del" data-del="${n.id}" title="删除节点">×</button>` : ''}
+      <div class="n-shot">
+        ${nodeBody(n)}
+        ${no ? `<span class="n-badge ${n.kind === 'output' ? 'zhu' : ''}">${no}</span>` : ''}
+        <div class="n-acts">
+          <button class="n-fold" data-fold="${n.id}" title="${folded ? '展开' : '折叠'}">${folded ? '＋' : '－'}</button>
+          ${removable ? `<button class="n-del" data-del="${n.id}" title="删除节点">×</button>` : ''}
+        </div>
       </div>
-      <div class="n-body">${folded ? '' : nodeBody(n)}</div>
+      ${folded ? '' : `<div class="n-info">
+        <div class="n-title" title="${esc(title)}">${esc(title)}</div>
+        <div class="n-sub">${esc(meta)}</div>
+      </div>`}
     </div>`;
   }).join('');
   $$('#nodes .n-fold').forEach(b => b.onclick = e => {
@@ -826,7 +814,6 @@ function renderNodes() {
     el.oncontextmenu = e => { e.preventDefault(); removeNode(el.dataset.id); };
   });
   initDrag();
-  initPorts();
   applyZoom();
   requestAnimationFrame(drawWires);
 }
@@ -844,7 +831,6 @@ function removeNode(id) {
   else if (n.kind === 'ref') {
     // 参考图只属于画布，删节点就是把它从本次送图里去掉。
     S.extraRefs = (S.extraRefs || []).filter(x => x.id !== n.refId);
-    S.edges = (S.edges || []).filter(e => e.from !== id && e.to !== id);
     renderNodes();
     renderLibSlots();
     paintSummary();
@@ -855,8 +841,7 @@ function removeNode(id) {
     S.slots.delete(n.slot);
     if (S.activeSlot === n.slot) S.activeSlot = null;
   }
-  // 删节点同时删掉它自己的连线，避免残留指向不存在节点的线。
-  S.edges = (S.edges || []).filter(e => e.from !== id && e.to !== id);
+  // 节点消失后，画布上的自动连线由 drawWires 按现存节点重算，无需额外清理。
   renderLibSlots();
   renderSlots();
   paintSummary();
@@ -923,8 +908,6 @@ function promptPayload() {
     light: S.light, camera: S.camera, ratio: S.ratio, narrative: S.narrative,
     bg: S.bg, motif_name: S.motif, motif_path: S.motifPath,
     user_prompt: S.userPrompt,
-    // 连线顺序就是送图顺序：只送真正连到输出的节点，未连线的参考不参与。
-    ref_order: connectedRefSpec(),
     // 农产品确认后，预览要和真正发出去的一致；否则预览会一直显示「需要确认」。
     motif_confirmed: !!S.motifConfirmed,
     subject_path: S.subject,
@@ -1081,11 +1064,9 @@ function saveCache() {
     lastSnap = str;
     data.view = S.view || 'library';
     data.nodePos = S.nodePos || {};
-    data.edges = S.edges || [];
-    data.wireTouched = !!S.wireTouched;
+    data.tidied = !!S.tidied;
     data.zoom = S.zoom || 1;
     data.pan = S.pan || { x: 0, y: 0 };
-  data.refOrder = connectedRefSpec();
     localStorage.setItem(CACHE_KEY, JSON.stringify(data));
     const u = $('#btnUndo');
     if (u) u.disabled = !undoStack.length;
@@ -1127,10 +1108,7 @@ function applySnapshot(c, opt = {}) {
       if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) S.nodePos[id] = { x: p.x, y: p.y };
     });
   }
-  if (Array.isArray(c.edges)) {
-    S.edges = c.edges.filter(e => e && typeof e.from === 'string' && typeof e.to === 'string');
-  }
-  if (typeof c.wireTouched === 'boolean') S.wireTouched = c.wireTouched;
+  if (typeof c.tidied === 'boolean') S.tidied = c.tidied;
   if (Number.isFinite(c.zoom)) S.zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, c.zoom));
   if (c.pan && Number.isFinite(c.pan.x) && Number.isFinite(c.pan.y)) {
     S.pan = { x: c.pan.x, y: c.pan.y };
@@ -1307,7 +1285,6 @@ async function placeOrder() {
       user_prompt: S.userPrompt,
       provider: S.provider,
       bg: S.bg,
-      ref_order: connectedRefSpec(),
       slot_refs: S.slotRefs,
       camera_refs: S.cameraRefs,
       light_refs: S.lightRefs,
@@ -1807,93 +1784,85 @@ function setView(v) {
   $$('.nav a').forEach(a => a.classList.toggle('on', a.dataset.view === v));
   $$('.view').forEach(el => el.classList.toggle('on', el.id === 'view-' + v));
   // 工作台隐藏时画布宽度为 0，不能排版；切进来后再按真实宽度渲染。
-  if (v === 'work') requestAnimationFrame(() => { renderNodes(); drawWires(); });
+  if (v === 'work') requestAnimationFrame(() => {
+    // 首次进工作台（还没摆过）直接按「左网格 + 右输出」分层落位；
+    // 摆过就保留用户自己的摆放。
+    if (!S.tidied) { layoutNodes(); commitNodePos(); S.tidied = true; saveCache(); }
+    renderNodes();
+    drawWires();
+  });
   if (v === 'library') renderLibrary();
   if (v === 'gallery') renderSets();
   if (v === 'motifs') renderMotifScroll();
   if (v === 'history') renderChronicle();
 }
 
-/* ---------------- 编排连线 ---------------- */
+/* ---------------- 编排连线（自动） ---------------- */
+// 用户不需要手动接线：选中什么就送什么。连线只是「这些参考会进模型」的可视化。
+// 画法固定为直角汇流：每个节点从右缘水平出线 → 汇到一条竖直母线 → 水平进输出。
+// 这样在规整网格里也不会出现斜穿卡片的乱线。
 function drawWires() {
   const svg = $('#wire');
   if (!svg || getComputedStyle(svg).display === 'none') return;
+  // 窄屏是文档流网格，没有画布坐标系，连线没有意义，直接清空。
+  if (innerWidth <= 1100) { svg.innerHTML = ''; return; }
   const nodes = $('#nodes');
   const w = parseFloat(nodes.style.width) || nodes.offsetWidth || 0;
   const h = parseFloat(nodes.style.height) || nodes.offsetHeight || 0;
   svg.style.width = w + 'px';
   svg.style.height = h + 'px';
   svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
-  // 连线层独立于节点层，跟着同一套 pan/zoom 变换。
+  // 连线层和节点层共用同一套 pan / zoom，缩放后线才跟得住。
   svg.style.transform = `translate(${S.pan?.x || 0}px,${S.pan?.y || 0}px) scale(${S.zoom || 1})`;
-  // 直接用节点坐标算端口位置，不再读 getBoundingClientRect：
-  // 无限画布下节点可能被平移 / 缩放，读屏幕坐标再除 zoom 容易累积误差。
-  const geo = id => {
-    const n = S.nodes.find(x => x.id === id);
-    const el = document.querySelector(`.node[data-id="${id}"]`);
-    if (!n || !el) return null;
-    const folded = S.folded.has(id);
-    return { x: n.x, y: n.y, w: folded ? 172 : NODE_W, h: el.offsetHeight || 120 };
-  };
-  const paths = [];
-  (S.edges || []).forEach(e => {
-    const a = geo(e.from), b = geo(e.to);
-    if (!a || !b) return;
-    // 端口画在节点外侧 7px，连线也从端口圆心出发，和看到的圆点对齐。
-    const x1 = a.x + a.w + 7, y1 = a.y + a.h / 2;
-    const x2 = b.x - 7, y2 = b.y + b.h / 2;
-    const mx = Math.max(x1 + 36, (x1 + x2) / 2);
-    const d = `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`;
-    const sel = S.selEdge === e.from + '>' + e.to;
-    paths.push(`<path class="${sel ? 'sel' : ''}" data-edge="${e.from}>${e.to}" d="${d}"/>`);
-    // 透明粗线：细虚线很难点中，单独接点击。
-    paths.push(`<path class="hit" data-edge="${e.from}>${e.to}" d="${d}"/>`);
+  const out = S.nodes.find(n => n.kind === 'output');
+  const outEl = out ? document.querySelector(`.node[data-id="${out.id}"]`) : null;
+  if (!out || !outEl) { svg.innerHTML = ''; return; }
+  const outH = outEl.offsetHeight || CARD_H;
+  const outMidY = out.y + outH / 2;
+  const outX = out.x;
+  const boxes = S.nodes.filter(n => n.kind !== 'output' && Number.isFinite(n.x)).map(n => {
+    const el = document.querySelector(`.node[data-id="${n.id}"]`);
+    // 折叠态高度只有图片区，按真实 offsetHeight 算，否则线会飘在卡片外面。
+    const w = S.folded.has(n.id) ? CARD_FOLD_W : CARD_W;
+    const h = el ? (el.offsetHeight || CARD_H) : CARD_H;
+    return { x: n.x, y: n.y, w, h };
   });
-  svg.innerHTML = paths.join('');
-  // 多条线交叉时，浏览器只会命中最上层；这里按「点到线的距离」选最近一条，
-  // 避免用户明明点在 A 线上却选中了压在上面的 B 线。
-  const nearestEdge = ev => {
-    const ctm = svg.getScreenCTM();
-    if (!ctm) return null;
-    const pt = new DOMPoint(ev.clientX, ev.clientY).matrixTransform(ctm.inverse());
-    let best = null, bestD = 18;
-    $$('#wire path.hit').forEach(p => {
-      const len = p.getTotalLength();
-      // 采样 40 段足够定位一条贝塞尔曲线，成本可忽略。
-      for (let i = 0; i <= 40; i++) {
-        const q = p.getPointAtLength(len * i / 40);
-        const d = Math.hypot(q.x - pt.x, q.y - pt.y);
-        if (d < bestD) { bestD = d; best = p.dataset.edge; }
-      }
-    });
-    return best;
-  };
-  svg.onclick = ev => {
-    // 画布平移 / 节点拖动也会冒泡到 SVG；只处理真正落在连线附近的情况。
-    if (S.panning || document.body.classList.contains('node-dragging')) return;
-    const key = nearestEdge(ev);
-    if (!key) return;
-    ev.stopPropagation();
-    S.selEdge = S.selEdge === key ? '' : key;
-    drawWires();
-  };
-  svg.ondblclick = ev => {
-    const key = nearestEdge(ev);
-    if (!key) return;
-    ev.stopPropagation();
-    dropEdge(key);
-  };
-}
-
-function dropEdge(key) {
-  const [from, to] = String(key || '').split('>');
-  if (!from || !to) return;
-  S.edges = (S.edges || []).filter(e => !(e.from === from && e.to === to));
-  S.wireTouched = true;
-  if (S.selEdge === key) S.selEdge = '';
-  drawWires();
-  saveCache();
-  toast('已断开这条连线');
+  if (!boxes.length) { svg.innerHTML = ''; return; }
+  // 母线放在「最右卡片边缘」与「输出左缘」之间。
+  const maxRight = Math.max(...boxes.map(b => b.x + b.w));
+  const gap = Math.max(10, outX - maxRight);
+  const busX = maxRight + Math.max(5, gap * 0.5);
+  const parts = [];
+  const R = 8;
+  const connYs = [outMidY];
+  // 出线规则：
+  // 1) 右侧同一水平线上没有别的卡片挡着 → 直接从右缘横出，最干净；
+  // 2) 被挡住 → 从底边中点下折到本行通道（行间空隙里），再横着汇进母线。
+  // 两种情况都不会横穿卡片。
+  boxes.forEach(b => {
+    const right = b.x + b.w;
+    const cy = b.y + b.h / 2;
+    const blocked = boxes.some(o => o !== b && o.x >= right - 1 && o.x < busX
+      && cy > o.y + 4 && cy < o.y + o.h - 4);
+    if (!blocked) {
+      connYs.push(cy);
+      parts.push(`<circle class="port" cx="${right}" cy="${cy}" r="2.6"/>`);
+      parts.push(`<path d="M${right},${cy} H${busX}"/>`);
+      return;
+    }
+    const cx = b.x + b.w / 2;
+    const bottom = b.y + b.h;
+    const lane = bottom + 13;
+    connYs.push(lane);
+    parts.push(`<circle class="port" cx="${cx}" cy="${bottom}" r="2.6"/>`);
+    parts.push(`<path d="M${cx},${bottom} V${lane - R} Q${cx},${lane} ${cx + R},${lane} H${busX}"/>`);
+  });
+  // 母线把所有连接点串起来，再横着进输出。
+  const top = Math.min(...connYs);
+  const bot = Math.max(...connYs);
+  parts.push(`<path class="bus" d="M${busX},${top} V${bot}"/>`);
+  parts.push(`<path class="bus" d="M${busX},${outMidY} H${outX}"/>`);
+  svg.innerHTML = parts.join('');
 }
 
 function bind() {
@@ -1991,8 +1960,13 @@ function bind() {
   on('#btnTidy', () => {
     // 整理只重排位置，不复活已删除的节点。
     layoutNodes();
+    S.tidied = true;
+    // 必须写回 nodePos，否则 renderNodes 会从缓存把旧坐标恢复回来。
+    commitNodePos();
     renderNodes();
-    fitView();
+    // 整理只负责摆整齐，不顺手改缩放：用户当前的 100% 视野要保留。
+    centerView();
+    saveCache();
     toast('已按「素材 → 输出」分层重排 ' + S.nodes.length + ' 个节点');
   });
   on('#btnZoomIn', () => setZoom((S.zoom || 1) + ZOOM_STEP));
@@ -2186,91 +2160,6 @@ function initDrag() {
   });
 }
 
-/* ---------------- 自由连线 ---------------- */
-// 从节点右侧端口拖到另一个节点左侧端口即可连线。
-// 连线决定参考图送进模型的顺序：同一层的连线越靠前，参考图越靠前。
-function initPorts() {
-  $$('#nodes .n-port').forEach(port => {
-    port.addEventListener('pointerdown', e => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (innerWidth <= 1100) return;
-      startWireDrag(e, port.dataset.id, port.dataset.port);
-    });
-  });
-}
-
-function startWireDrag(e, id, dir) {
-  const svg = $('#wire');
-  const nodes = $('#nodes');
-  const layer = $('#zoomLayer');
-  if (!svg || !nodes || !layer) return;
-  const z = S.zoom || 1;
-  const rect = nodes.getBoundingClientRect();
-  // 屏幕坐标 → 画布坐标。
-  const toCanvas = ev => ({
-    x: (ev.clientX - rect.left) / z,
-    y: (ev.clientY - rect.top) / z,
-  });
-  const fromId = dir === 'out' ? id : '';
-  const toId = dir === 'in' ? id : '';
-  const p0 = toCanvas(e);
-  const tmp = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  tmp.setAttribute('class', 'temp');
-  svg.appendChild(tmp);
-  document.body.classList.add('node-dragging');
-
-  const draw = ev => {
-    const p = toCanvas(ev);
-    const a = dir === 'out' ? p0 : p;
-    const b = dir === 'out' ? p : p0;
-    const mx = Math.max(a.x + 30, (a.x + b.x) / 2);
-    tmp.setAttribute('d', `M${a.x},${a.y} C${mx},${a.y} ${mx},${b.y} ${b.x},${b.y}`);
-  };
-  const up = ev => {
-    tmp.remove();
-    document.body.classList.remove('node-dragging');
-    window.removeEventListener('pointermove', draw);
-    window.removeEventListener('pointerup', up);
-    window.removeEventListener('pointercancel', up);
-    // 端口在 hover 时会放大，松手点可能落在相邻的节点体上；
-    // 用 12px 容差找最近端口，避免「明明对准了却连不上」。
-    const target = nearestPort(ev.clientX, ev.clientY, 14);
-    if (!target) return;
-    const other = target.dataset.id;
-    const otherDir = target.dataset.port;
-    if (!other || other === id) return;
-    let from = fromId, to = toId;
-    if (dir === 'out' && otherDir === 'in') { from = id; to = other; }
-    else if (dir === 'in' && otherDir === 'out') { from = other; to = id; }
-    else return;
-    if (!from || !to) return;
-    const exists = (S.edges || []).some(x => x.from === from && x.to === to);
-    if (exists) return toast('这条线已经连上了', 'warn');
-    S.edges = [...(S.edges || []), { from, to }];
-    S.wireTouched = true;
-    drawWires();
-    saveCache();
-    toast('已连线：参考顺序按连线从上到下');
-  };
-  window.addEventListener('pointermove', draw);
-  window.addEventListener('pointerup', up);
-  window.addEventListener('pointercancel', up);
-}
-
-function nearestPort(x, y, pad = 12) {
-  let best = null, bestD = Infinity;
-  $$('#nodes .n-port').forEach(el => {
-    const r = el.getBoundingClientRect();
-    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-    const dx = Math.max(r.left - pad - x, 0, x - (r.right + pad));
-    const dy = Math.max(r.top - pad - y, 0, y - (r.bottom + pad));
-    const d = Math.hypot(dx, dy) || Math.hypot(x - cx, y - cy) / 10;
-    if (d < bestD) { bestD = d; best = el; }
-  });
-  return bestD <= pad ? best : null;
-}
-
 // 键盘快捷键：只在非输入态生效，避免把用户正在打的字吞掉。
 function bindShortcuts() {
   window.addEventListener('keydown', e => {
@@ -2279,14 +2168,7 @@ function bindShortcuts() {
       || t.tagName === 'SELECT' || t.isContentEditable);
     const mod = e.ctrlKey || e.metaKey;
     if (!mod) {
-      // 选中连线后按 Delete / Backspace 断开；输入框里不抢键。
-      if ((e.key === 'Delete' || e.key === 'Backspace') && !typing && S.selEdge) {
-        e.preventDefault();
-        dropEdge(S.selEdge);
-        return;
-      }
       if (e.key === 'Escape') {
-        if (S.selEdge) { S.selEdge = ''; drawWires(); return; }
         $('#modal').classList.remove('on');
         closePicker();
         $('#addMenu')?.classList.remove('on');
@@ -2422,7 +2304,24 @@ function applyZoom() {
   if (btn) btn.textContent = Math.round(z * 100) + '%';
 }
 
-// 把全部节点放回可视区：整理 / 首次进工作台时用，避免节点在视野外找不到。
+// 只把视野平移到内容左上角，不改缩放。整理后用它回到「看得见内容」的状态，
+// 同时保留用户当前的 100% / 手动缩放。
+function centerView() {
+  const board = $('#board');
+  if (!board || innerWidth <= 1100) return;
+  const list = S.nodes.filter(n => Number.isFinite(n.x) && Number.isFinite(n.y));
+  if (!list.length) return;
+  const minX = Math.min(...list.map(n => n.x));
+  const minY = Math.min(...list.map(n => n.y));
+  const z = S.zoom || 1;
+  const pad = 24;
+  S.pan = { x: pad - minX * z, y: pad - minY * z };
+  applyZoom();
+  drawWires();
+  saveCache();
+}
+
+// 把全部节点放回可视区：双击空白 / 首次进工作台时用，避免节点在视野外找不到。
 function fitView() {
   const board = $('#board');
   const nodes = $('#nodes');
@@ -2467,7 +2366,7 @@ function initBoardZoom() {
     // 点在连线上时不启动平移，否则一次点击会被当成「拖 0 像素」，
     // 松手后还会把刚选中的线取消。
     if (e.target.closest?.('svg.wire')) return;
-    const onBlank = !e.target.closest('.node,.board-tools,.job,.job-pill,button,a,input,textarea,select,.n-port');
+    const onBlank = !e.target.closest('.node,.board-tools,.job,.job-pill,button,a,input,textarea,select');
     const spacePan = !!S.spaceDown;
     if (!(e.button === 1 || (e.button === 0 && (onBlank || spacePan)))) return;
     e.preventDefault();
@@ -2588,7 +2487,7 @@ function startNodeDrag(e, el) {
   // 按住空格时画布进入抓手模式，指针落在节点上也应该平移画布，
   // 否则同一次拖动会同时移动节点和画布。
   if (S.spaceDown) return;
-  if (e.target.closest('button,textarea,input,select,.chip,a,.n-port')) return;
+  if (e.target.closest('button,textarea,input,select,.chip,a')) return;
   e.preventDefault();
   const z = S.zoom || 1;
   // 屏幕位移换算回画布坐标，缩放后拖动才不会「跟手但跑偏」。

@@ -264,8 +264,12 @@ class ApiTests(unittest.TestCase):
             server.decide_mode(TextOnly(), True)
         self.assertIn("图生图", str(cm.exception))
 
-    def test_ref_order_follows_canvas_wires(self):
-        """画布连线顺序就是送图顺序；断开的参考不再进入模型。"""
+    def test_refs_follow_fixed_role_order(self):
+        """参考图顺序由后端固定，画布不参与排序。
+
+        旧版靠用户手动连线决定顺序，现改为「选中什么就送什么」；
+        这里锁定顺序契约：主体在最前，构图先于机位 / 光位，背景最后。
+        """
         st = self.get("/api/state")
         cat = st["categories"][0]
         subj = next(s for s in cat["subjects"] if s["alpha"])
@@ -275,23 +279,21 @@ class ApiTests(unittest.TestCase):
             "provider": "mock", "camera": "front", "light": "natural",
             "narrative": "standard", "bg": "studio-white",
         }
-        # 只连主体、构图、光位；机位与背景被断开，不应出现在参考图里。
-        body = dict(base, ref_order=[
-            {"kind": "subject"},
-            {"kind": "slot", "key": "hero"},
-            {"kind": "light"},
-        ])
-        r = self.post("/api/order", body)
+        r = self.post("/api/order", base)
         self.assertTrue(r["ok"])
         refs = r["items"][0]["verify"]["refs"]
         roles = [x["role"] for x in refs]
         self.assertEqual(roles[0], "subject")
+        # 选了机位 / 光位 / 背景，就都应该进参考图，不需要额外接线。
         self.assertIn("slot", roles)
+        self.assertIn("camera", roles)
         self.assertIn("light", roles)
-        self.assertNotIn("camera", roles)
-        self.assertNotIn("background", roles)
-        # 顺序：主体在最前，光位在构图之后。
+        self.assertIn("background", roles)
+        # 顺序：主体 → 构图 → 机位 → 光位 → 背景。
         self.assertLess(roles.index("slot"), roles.index("light"))
+        self.assertLess(roles.index("slot"), roles.index("camera"))
+        self.assertLess(roles.index("camera"), roles.index("light"))
+        self.assertLess(roles.index("light"), roles.index("background"))
 
     def test_library_has_ai_presets(self):
         """机位/光位/背景/纹样都应有成组预设图，而不是只有文字。"""
