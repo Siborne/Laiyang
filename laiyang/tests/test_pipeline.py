@@ -295,6 +295,35 @@ class ApiTests(unittest.TestCase):
         self.assertLess(roles.index("camera"), roles.index("light"))
         self.assertLess(roles.index("light"), roles.index("background"))
 
+    def test_multiple_subjects_all_sent_to_model(self):
+        """主体可以有多张：全部按 subject 角色送进模型，并一起写入存档。"""
+        st = self.get("/api/state")
+        cat = st["categories"][0]
+        subs = [s["rel"] for s in cat["subjects"] if s["alpha"]][:2]
+        self.assertGreaterEqual(len(subs), 2, "该品类至少要有两个透明主体才能测多主体")
+        body = {"category": cat["key"], "slots": ["hero"], "provider": "mock",
+                "camera": "front", "light": "natural", "narrative": "standard",
+                "bg": "studio-white", "subject_paths": subs}
+        r = self.post("/api/order", body)
+        self.assertTrue(r["ok"])
+        roles = [x["role"] for x in r["items"][0]["verify"]["refs"]]
+        self.assertEqual(roles.count("subject"), 2, "两张主体都应送进模型")
+        self.assertEqual(r["record"]["subject_paths"], subs)
+
+    def test_empty_collection_name_falls_back(self):
+        """图集名可留空：空值时用品类短名做文件前缀，不能变成空文件名。"""
+        st = self.get("/api/state")
+        cat = st["categories"][0]
+        subj = next(s for s in cat["subjects"] if s["alpha"])
+        r = self.post("/api/order", {"category": cat["key"], "slots": ["hero"],
+                                     "provider": "mock", "camera": "front",
+                                     "light": "natural", "narrative": "standard",
+                                     "bg": "studio-white", "subject_path": subj["rel"],
+                                     "sku": ""})
+        self.assertTrue(r["ok"])
+        self.assertTrue(r["record"]["sku"], "留空时必须有默认前缀")
+        self.assertTrue(r["items"][0]["name"].startswith(r["record"]["sku"]))
+
     def test_library_has_ai_presets(self):
         """机位/光位/背景/纹样都应有成组预设图，而不是只有文字。"""
         lib = self.get("/api/state")["library"]

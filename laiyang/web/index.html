@@ -61,21 +61,15 @@
 
       <section class="group">
         <div class="g-head"><span class="g-no">01</span><span class="g-title">商品主体</span>
+          <span class="count" id="subjCount">0</span>
           <button class="g-act" id="btnUploadAct">上传照片</button>
-          <input type="file" id="fileInput" accept="image/*" hidden>
-          <!-- 参考图：任意图片，上传后成为画布上的一个可拖动节点 -->
-          <input type="file" id="refInput" accept="image/*" multiple hidden>
+          <input type="file" id="fileInput" accept="image/*" multiple hidden>
         </div>
-        <div class="subject">
-          <div class="ph"><img id="thumb" alt="商品主体"></div>
-          <div class="tx">
-            <b id="subjectName">—</b>
-            <small id="subjectMeta">—</small>
-          </div>
-          <button class="mini" id="btnPickSubject" title="从素材库选择">选择</button>
+        <div class="subj-list" id="subjectList"></div>
+        <div class="subj-acts">
+          <button class="mini" id="btnPickSubject" title="从素材库选择">从素材库选择</button>
         </div>
-        <p class="hint" id="cutHint">商品主体作为第 1 张参考图进入模型，背景、机位、光位、纹样都交给生成模型重画。</p>
-        <div class="mini-kv"><span>主体尺寸</span><b id="subjectSize">—</b></div>
+        <p class="hint" id="cutHint">商品主体作为参考图进入模型，背景、机位、光位、纹样都交给生成模型重画。</p>
       </section>
 
       <section class="group">
@@ -90,23 +84,27 @@
       <section class="group">
         <div class="g-head"><span class="g-no">03</span><span class="g-title">素材槽</span></div>
         <div class="lib-slots" id="libSlots"></div>
-        <p class="hint" style="margin:8px 13px 12px">点任意一格挑机位、光位、背景、纹样；「参考图」可直接上传自己的图片。</p>
+        <p class="hint" style="margin:8px 13px 12px">点任意一格挑机位、光位、背景、纹样；自己的参考图请加在上面的「商品主体」里。</p>
       </section>
 
       <section class="group">
-        <div class="g-head"><span class="g-no">04</span><span class="g-title">构图</span>
+        <div class="g-head"><span class="g-no">04</span><span class="g-title">构图 / 画幅</span>
           <span class="count" id="slotCount">0</span>
         </div>
         <p class="hint" style="margin:-4px 13px 8px">构图决定商品放哪、占多大，不是背景。可多选。</p>
+        <div class="slot-ratio">
+          <label class="sel"><span>画幅</span><select id="ratio"></select></label>
+        </div>
         <div class="slots" id="slotBox"></div>
       </section>
 
       <section class="group">
-        <div class="g-head"><span class="g-no">05</span><span class="g-title">画幅 / SKU</span></div>
+        <div class="g-head"><span class="g-no">05</span><span class="g-title">图集名</span></div>
         <div class="sel-row" style="padding:0 13px 13px">
-          <label class="sel"><span>画幅</span><select id="ratio"></select></label>
-          <label class="sel"><span>SKU</span><input id="sku" value="LAIYANG-001" maxlength="24"></label>
+          <label class="sel wide"><span>这一批图的名称（可留空）</span>
+            <input id="sku" placeholder="例：增城荔枝 · 秋日上架" maxlength="40"></label>
         </div>
+        <p class="hint" style="margin:-6px 13px 12px">只用来命名这一组图和导出文件，不参与生成。</p>
       </section>
 
       <section class="group">

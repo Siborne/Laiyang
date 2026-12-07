@@ -146,6 +146,26 @@ def _read_ref(rel, role, label="", slot="", ref_id=""):
         return None
 
 
+def _subject_paths(data):
+    """本次要送进模型的商品主体路径列表（去重、保序）。
+
+    新字段 `subject_paths` 支持多张：第一张是主商品，后面是同一商品的其他角度 /
+    细节，都按「主体」的强约束送进模型。旧的 `subject_path` / `product_path`
+    继续兼容，避免历史存档与批量模板失效。
+    """
+    out = []
+    raw = data.get("subject_paths")
+    if isinstance(raw, (list, tuple)):
+        for rel in raw:
+            if isinstance(rel, str) and rel and rel not in out:
+                out.append(rel)
+    for key in ("subject_path", "product_path"):
+        rel = data.get(key)
+        if isinstance(rel, str) and rel and rel not in out:
+            out.append(rel)
+    return out
+
+
 REF_ROLE_TEXT = {
     "subject": "商品主体：器型、比例、纹样、颜色、Logo、文字必须与它完全一致，不能重绘",
     "slot": "构图参考：只决定商品在画面中的位置、占比与留白，不要照抄它的背景",
@@ -301,8 +321,10 @@ def _ref_set(data, slot):
     bg = data.get("bg") or ""
     category = data.get("category") or "ceramic"
 
-    if data.get("subject_path"):
-        r = _read_ref(data["subject_path"], "subject", "商品主体")
+    # 商品主体支持多张：第 1 张是主商品，其余是同一商品的其他角度 / 细节，
+    # 都按「主体」的强约束送进模型，保证器型、纹样、颜色一致。
+    for rel in _subject_paths(data):
+        r = _read_ref(rel, "subject", "商品主体")
         if r:
             refs.append(r)
     rest = []
@@ -468,7 +490,7 @@ def _has_ref_image(data, slot):
     有图 → 图生图；没有图 → 文生图。不再让用户手动选模式。
     预设图不算用户输入：它们是构图/光位示意，属于提示的一部分。
     """
-    if data.get("subject_path") or data.get("product_path"):
+    if _subject_paths(data):
         return True
     # 只选了母题名（没上传图）也算有参考：服务端会取对应的预设纹样图。
     if data.get("motif_path") or data.get("motif_name") or data.get("scene_ref"):
@@ -1088,7 +1110,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _run_order(self, data, progress=None):
         """执行一次发样。progress(done, total, label) 用于前端轮询进度。"""
-        product = _resolve(data.get("subject_path") or data.get("product_path")) or (
+        subjects = _subject_paths(data)
+        product = _resolve(subjects[0] if subjects else "") or (
             DEMO_PRODUCT if os.path.exists(DEMO_PRODUCT) else None)
         if (not product or not os.path.exists(product)) and not data.get("allow_no_subject"):
             raise ValueError("主体资产不存在，请先上传商品照或选择主体库素材")
@@ -1117,7 +1140,11 @@ class Handler(BaseHTTPRequestHandler):
         order_id = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
         order_dir = os.path.join(OUT, order_id)
         os.makedirs(order_dir, exist_ok=True)
-        sku = figures.safe_name(data.get("sku") or "LAIYANG")
+        # 图集名可留空：空值时用品类的短名做默认前缀（「陶瓷瓷器」这种长标签
+        # 直接塞进文件名太啰嗦），导出的文件名仍然可读。
+        short = {"ceramic": "陶瓷", "apparel": "服饰", "tea": "茶器",
+                 "craft": "文创", "produce": "农产"}.get(category, "")
+        sku = figures.safe_name(data.get("sku") or short or "LAIYANG")
         narrative_slug = figures.safe_name(narrative)
 
         items, errs = [], []
@@ -1160,6 +1187,9 @@ class Handler(BaseHTTPRequestHandler):
             "light": light, "ratio": ratio or "1:1",
             "bg": bg,
             "subject_path": _rel_for(product),
+            # 多主体一并存档，刷新 / 载入历史单时能还原完整的主体组。
+            "subject_paths": [_rel_for(_resolve(p)) or p for p in subjects] if subjects
+                             else ([_rel_for(product)] if product else []),
             "motif_name": data.get("motif_name") or "",
             "motif_path": data.get("motif_path") or "",
             "slot_refs": data.get("slot_refs") or {},

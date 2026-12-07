@@ -115,6 +115,32 @@ img{display:block}
 .subj-thumb img{width:100%;height:38px;object-fit:contain}
 .subj-thumb span{display:block;font-size:9px;color:var(--ink-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .warn-dot{position:absolute;right:2px;top:2px;width:6px;height:6px;border-radius:50%;background:var(--bad)}
+
+/* ---------- 主体组：多张主体，每行一张，可单独移除 ---------- */
+.subj-list{display:flex;flex-direction:column;gap:6px;padding:0 13px}
+.subj-row{display:flex;gap:9px;align-items:center;padding:6px 7px;border-radius:var(--r-sm);
+  background:#FAF6ED;border:1px solid var(--line-2)}
+.subj-row:first-child{background:#FFFBF8;border-color:rgba(179,58,43,.28)}
+.subj-thumb{width:48px;height:48px;flex:0 0 48px;border-radius:6px;background:#EFE7D8;
+  display:grid;place-items:center;overflow:hidden;position:static;border:none;padding:0}
+.subj-thumb img{width:100%;height:100%;object-fit:contain;padding:2px}
+.subj-tx{min-width:0;flex:1}
+.subj-tx b{display:block;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.subj-tx small{display:block;font-size:10px;color:var(--ink-3);margin-top:2px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.subj-main{font-style:normal;font-size:9px;color:var(--zhu);border:1px solid rgba(179,58,43,.35);
+  border-radius:99px;padding:0 5px;margin-left:5px;vertical-align:1px}
+.subj-x{width:22px;height:22px;flex:0 0 22px;border-radius:50%;border:none;background:#EDE6D8;
+  color:var(--ink-3);font-size:12px;line-height:1;display:grid;place-items:center;transition:.14s}
+.subj-x:hover{background:var(--zhu);color:#fff}
+.subj-empty{font-size:11px;color:var(--ink-3);line-height:1.6;padding:9px 10px;border-radius:var(--r-sm);
+  background:#FAF6ED;border:1px dashed var(--line)}
+.subj-acts{padding:8px 13px 0}
+.subj-acts .mini{width:100%;justify-content:center}
+
+/* 构图区：画幅选择单独一行，构图按钮在下面 */
+.slot-ratio{padding:0 13px 8px}
+.slot-ratio .sel{display:block}
 .hint{font-size:11px;color:var(--ink-3);line-height:1.7;margin:8px 13px 0}
 .mini-kv{display:flex;justify-content:space-between;font-size:11px;color:var(--ink-3);margin:6px 13px 12px}
 .mini-kv b{color:var(--ink-2);font-weight:500}
@@ -200,6 +226,7 @@ img{display:block}
 .nar[aria-pressed="true"] small{color:#C9BFB0}
 .sel-row{display:flex;gap:7px;padding:0 13px 10px}
 .sel{flex:1;position:relative;min-width:0}
+.sel.wide{flex:1 1 100%}
 .sel span{position:absolute;left:9px;top:5px;font-size:9px;color:var(--ink-3);pointer-events:none}
 .sel select,.sel input{width:100%;border:1px solid var(--line);border-radius:var(--r-sm);background:#fff;
   padding:17px 8px 6px;font-size:11.5px;appearance:none;min-width:0}

@@ -23,7 +23,9 @@ const api = async (path, body, method = 'GET') => {
 const S = {
   state: null,
   cat: 'ceramic',
-  subject: null,
+  // 商品主体支持多张：第 1 张是主商品，其余是同一商品的其他角度 / 细节。
+  // 老字段 subject 保留为「当前主主体」的别名，避免一次性改爆所有引用。
+  subjects: [],
   view: 'library',
   slots: new Set(),
   sp: new Set(),
@@ -43,15 +45,14 @@ const S = {
   motifRefs: {},
   narrative: 'standard',
   provider: '',
-  sku: 'LAIYANG-001',
+  // 图集名：只用来命名这一组图与导出文件，可留空。
+  sku: '',
   order: null,
   orders: [],
   zoom: 1,
   // 画布视口：translate 后再 scale，空白处可无限平移，不再依赖滚动条。
   pan: { x: 0, y: 0 },
   rails: { left: 330, right: 300 },
-  // 用户自己上传的参考图：不进左侧面板，只在画布上作为节点存在。
-  extraRefs: [],
   busy: false,
   nodes: [],
   // 节点坐标单独存一份：刷新后位置不丢，新增节点也不会踩到旧位置。
@@ -68,7 +69,28 @@ const S = {
 const CAT_ICON = { ceramic: '瓷', apparel: '衣', tea: '茶', craft: '文', produce: '果' };
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const curCat = () => ((S.state || {}).categories || []).find(c => c.key === S.cat);
+// S.subject 是「主主体」的路径，始终等于 subjects[0].rel；写成 getter 方便旧代码继续用。
+Object.defineProperty(S, 'subject', {
+  get() { return (this.subjects && this.subjects[0] && this.subjects[0].rel) || null; },
+  set(v) {
+    if (!v) { this.subjects = []; return; }
+    const rest = (this.subjects || []).slice(1).filter(x => x && x.rel !== v);
+    this.subjects = [{ rel: v }].concat(rest);
+  },
+});
 const curSubject = () => (curCat()?.subjects || []).find(s => s.rel === S.subject) || null;
+// 主体组：优先用本地已选的多主体，路径补上预设里的标签 / 尺寸。
+function subjectList() {
+  return (S.subjects || []).filter(x => x && x.rel).map(x => {
+    const preset = (curCat()?.subjects || []).find(s => s.rel === x.rel);
+    return {
+      rel: x.rel,
+      label: x.label || preset?.label || '商品主体',
+      size: x.size || preset?.size || null,
+      alpha: x.alpha != null ? x.alpha : (preset?.alpha || false),
+    };
+  });
+}
 const ratioOf = it => it.size[0] + '×' + it.size[1];
 const imgUrl = rel => '/api/img?p=' + encodeURIComponent(rel);
 
@@ -158,7 +180,8 @@ function pickCategory(key, silent) {
   const c = curCat();
   if (!c) return;
   const subj = (c.subjects || [])[0];
-  S.subject = subj ? subj.rel : null;
+  // 换品类 = 换一套商品，主体组整体重置为该品类默认主体。
+  S.subjects = subj ? [{ rel: subj.rel }] : [];
   const hadPoints = S.sp.size > 0;
   S.sp.clear();
   // 卖点属于品类，换品类必须清空；但要讲清楚「刚才选的点没了」，否则像是 bug。
@@ -173,15 +196,54 @@ function pickCategory(key, silent) {
 }
 
 function renderSubject() {
-  const subj = curSubject();
-  $('#subjectName').textContent = subj ? subj.label : '未选择主体';
-  $('#subjectMeta').textContent = subj ? (subj.alpha ? '透明通道已锁定 · 原始像素' : '无透明通道 · 不能发样') : '请上传商品照';
-  $('#thumb').src = subj ? imgUrl(subj.rel) : '';
-  $('#thumb').classList.toggle('empty', !subj);
-  $('#subjectSize').textContent = subj ? subj.size[0] + '×' + subj.size[1] : '—';
-  $('#cutHint').textContent = subj
-    ? '主体作为第 1 张参考图送进模型，纹样与背景都由模型重画。'
-    : '请先上传一张商品照；白底图会走快通道抠像。';
+  const list = subjectList();
+  // 列表：每张主体一行，第 1 张标「主图」，其余是同一商品的其他角度 / 细节。
+  $('#subjectList').innerHTML = list.map((s, i) => `
+    <div class="subj-row" data-rel="${esc(s.rel)}">
+      <span class="subj-thumb"><img src="${imgUrl(s.rel)}" alt="${esc(s.label)}"></span>
+      <span class="subj-tx">
+        <b>${esc(s.label)}${i === 0 ? '<em class="subj-main">主图</em>' : ''}</b>
+        <small>${s.alpha ? '透明通道 · 原始像素' : '无透明通道'}${s.size ? ' · ' + s.size[0] + '×' + s.size[1] : ''}</small>
+      </span>
+      <button class="subj-x" data-del="${esc(s.rel)}" title="移除这张主体">×</button>
+    </div>`).join('') || '<div class="subj-empty">还没有主体，点「选择」从素材库挑，或「上传照片」加自己的图</div>';
+  $$('#subjectList .subj-x').forEach(b => b.onclick = e => {
+    e.stopPropagation();
+    removeSubject(b.dataset.del);
+  });
+  $('#subjCount').textContent = list.length;
+  $('#cutHint').textContent = list.length
+    ? `主体组共 ${list.length} 张，会一起作为参考图送进模型；第 1 张是主商品。`
+    : '请先上传或选择商品照；白底图会走快通道抠像。';
+}
+
+// 删除某一张主体。删光后画布上的主体节点随之消失，发样前会提示先补一张。
+function removeSubject(rel) {
+  S.subjects = (S.subjects || []).filter(x => x.rel !== rel);
+  renderSubject();
+  paintSummary();
+  renderNodes();
+  auditSoon();
+  toast('已移除该主体');
+}
+
+// 往主体组里追加一张（上传 / 素材库多选共用）。
+function addSubject(item) {
+  if (!item || !item.rel) return;
+  if ((S.subjects || []).some(x => x.rel === item.rel)) {
+    toast('这张已经在主体组里了', 'warn');
+    return;
+  }
+  S.subjects = [...(S.subjects || []), {
+    rel: item.rel,
+    label: item.label || '商品主体',
+    size: item.size || null,
+    alpha: item.alpha != null ? item.alpha : true,
+  }];
+  renderSubject();
+  paintSummary();
+  renderNodes();
+  auditSoon();
 }
 
 /* ---------------- 卖点 ---------------- */
@@ -261,9 +323,6 @@ function libSlots() {
       custom: S.motifPath, note: '印在商品表面' },
     { kind: 'slot', label: '构图', key: '', item: {},
       custom: '', note: '可多选', count: S.slots.size },
-    // 参考图不在左侧选，但要在槽位里露出已上传张数，否则用户不知道它有没有生效。
-    { kind: 'ref', label: '参考图', key: '', item: {},
-      custom: '', note: '自己上传，可拖动', count: (S.extraRefs || []).length },
   ];
 }
 
@@ -286,11 +345,7 @@ function renderLibSlots() {
       <span class="ls-arrow">›</span>
     </button>`;
   }).join('');
-  $$('#libSlots .lib-slot').forEach(b => b.onclick = () => {
-    // 参考图不在素材库里挑，直接开文件选择框。
-    if (b.dataset.kind === 'ref') return pickRefImage();
-    openPicker(b.dataset.kind);
-  });
+  $$('#libSlots .lib-slot').forEach(b => b.onclick = () => openPicker(b.dataset.kind));
 }
 
 const PICK_META = {
@@ -353,7 +408,9 @@ function paintPicker() {
     : kind === 'camera' ? S.camera : kind === 'light' ? S.light
     : kind === 'bg' ? S.bg : kind === 'motif' ? S.motif : null;
   $('#pickGrid').innerHTML = items.map(it => {
-    const on = kind === 'slot' ? S.slots.has(it.key) : it.key === cur;
+    // 主体是多选：已在主体组里的都打勾，点一下加入 / 移除。
+    const on = kind === 'subject' ? (S.subjects || []).some(x => x.rel === it.key)
+      : kind === 'slot' ? S.slots.has(it.key) : it.key === cur;
     const rel = kind === 'camera' ? camRel(it)
       : kind === 'light' ? lightRel(it)
       : kind === 'slot' ? slotPreset(it) : '';
@@ -369,8 +426,14 @@ function paintPicker() {
     const k = b.dataset.k;
     if (kind === 'subject') {
       const cat = ((S.state || {}).categories || []).find(c => (c.subjects || []).some(s => s.rel === k));
-      if (cat) S.cat = cat.key;
-      S.subject = k;
+      // 点一下加入主体组，再点一下移除；切换品类时才整体换掉主体组。
+      if (cat && cat.key !== S.cat) { S.cat = cat.key; S.subjects = []; }
+      const preset = (curCat()?.subjects || []).find(s => s.rel === k) || {};
+      if ((S.subjects || []).some(x => x.rel === k)) {
+        removeSubject(k);
+      } else {
+        addSubject({ rel: k, label: preset.label, size: preset.size, alpha: preset.alpha });
+      }
       renderCats(); renderSubject();
     }
     else if (kind === 'camera') { S.camera = k; delete S.cameraRefs[k]; }
@@ -387,7 +450,8 @@ function paintPicker() {
       }
     }
     // 构图是多选，点选后留在弹窗里继续勾；其余单选完即关。
-    if (kind !== 'slot') closePicker();
+    // 主体也是多选（可连续加多张），同样留在弹窗里。
+    if (kind !== 'slot' && kind !== 'subject') closePicker();
     else paintPicker();
     renderSlots(); renderLibSlots(); renderSubject(); paintSummary(); renderNodes(); auditSoon();
   });
@@ -531,7 +595,6 @@ const CARD_INFO_H = 46;    // 底部信息条：标题 + 一行副标题
 const CARD_IMG_MAX = 330;  // 竖图上限，超过就裁一点，避免一张 9:16 顶掉整屏
 const CARD_IMG_MIN = 92;   // 横图下限，16:9 也留出可辨认的高度
 const ROW_GAP_Y = 26;      // 行与行之间的空隙
-const FOLD_IMG_H = 120;    // 折叠态只留一条图片带
 const WIRE_CORRIDOR = 96;  // 参考列与输出列之间的走线走廊
 
 // 素材原始比例：优先后端读到的真实宽高，退回构图声明的 ratio（如 3:4 / 16:9）。
@@ -549,7 +612,10 @@ function ratioFromSize(size, fallback) {
 // 这张卡片的图片是什么比例。预设图多是 1:1；构图 3:4 / 16:9 与用户上传图按真实宽高。
 function nodeAspect(n) {
   const cat = catOf();
-  if (n.kind === 'subject') return ratioFromSize(curSubject()?.size, 1);
+  if (n.kind === 'subject') {
+    const it = subjectList().find(s => s.rel === n.subjectRel) || subjectList()[0];
+    return ratioFromSize(it?.size, 1);
+  }
   if (n.kind === 'slot') {
     const s = ((S.state || {}).slots || []).find(x => x.key === n.slot) || {};
     const it = findIn(lib().slots, n.slot);
@@ -562,22 +628,20 @@ function nodeAspect(n) {
     return ratioFromSize((it.sizes || {})[cat] || it.size, 1);
   }
   if (n.kind === 'motif') return ratioFromSize(findIn(lib().motifs, S.motif).size, 1);
-  if (n.kind === 'ref') {
-    const r = (S.extraRefs || []).find(x => x.id === n.refId);
-    return ratioFromSize(r?.size, 1);
-  }
   return 1;
 }
 
 // 卡片实际尺寸：宽度固定，高度 = 内边距 + 图片区（按比例）+ 底部信息条。
+// 折叠 = 只藏掉底部信息条，图片区保持完整比例，不裁成一条横带。
 function nodeSize(n) {
   const imgW = NODE_W - CARD_PAD * 2;
-  if (S.folded.has(n.id)) return { w: NODE_W, h: CARD_PAD * 2 + FOLD_IMG_H };
-  if (n.kind === 'output') return { w: NODE_W, h: CARD_PAD * 2 + imgW + CARD_INFO_H };
+  if (n.kind === 'output') {
+    return { w: NODE_W, h: CARD_PAD * 2 + imgW + (S.folded.has(n.id) ? 0 : CARD_INFO_H) };
+  }
   // 极端长图 / 宽图收一下，避免一张 9:16 顶掉整屏或 21:9 只剩一条缝。
   const a = Math.max(0.45, Math.min(3.4, nodeAspect(n) || 1));
   const imgH = Math.max(CARD_IMG_MIN, Math.min(CARD_IMG_MAX, imgW / a));
-  return { w: NODE_W, h: CARD_PAD * 2 + imgH + CARD_INFO_H };
+  return { w: NODE_W, h: CARD_PAD * 2 + imgH + (S.folded.has(n.id) ? 0 : CARD_INFO_H) };
 }
 
 // 列数跟着画布实际宽度走：宽屏三列，窄屏两列，不产生横向滚动。
@@ -706,15 +770,14 @@ function syncNodes() {
     next.push(old ? Object.assign(old, extra || {}) : Object.assign({ id, kind }, extra || {}));
   };
 
-  put('n-subject', 'subject');
+  // 商品主体可以有多张：每张一个节点，第 1 张是主商品。
+  subjectList().forEach((s, i) => put('n-subject-' + i, 'subject',
+    { subjectRel: s.rel, subjectIdx: i }));
   slotKeys().forEach(k => put('n-slot-' + k, 'slot', { slot: k }));
   if (S.camera) put('n-camera', 'camera');
   if (S.light) put('n-light', 'light');
   if (S.bg) put('n-bg', 'bg');
   if (S.motif) put('n-motif', 'motif');
-  // 用户上传的参考图：每张一个节点，位置记在 extraRefs 里，拖到哪下次还在哪。
-  (S.extraRefs || []).forEach(r => put('n-ref-' + r.id, 'ref',
-    { refId: r.id, x: Number.isFinite(r.x) ? r.x : null, y: Number.isFinite(r.y) ? r.y : null }));
   put('n-out', 'output');
 
   // 节点坐标单独存：节点会被重建，但位置不能跟着丢。
@@ -755,8 +818,8 @@ function syncNodes() {
 // 这样布局和 posewear 一致：图在上、标题/副标题在下，角标叠在图上。
 function nodeBody(n) {
   if (n.kind === 'subject') {
-    const subj = curSubject();
-    return subj ? `<img src="${imgUrl(subj.rel)}" alt="商品主体">` : '<i>未选择</i>';
+    const s = subjectList().find(x => x.rel === n.subjectRel);
+    return s ? `<img src="${imgUrl(s.rel)}" alt="${esc(s.label)}">` : '<i>已移除</i>';
   }
   if (n.kind === 'slot') {
     const s = ((S.state || {}).slots || []).find(x => x.key === n.slot) || {};
@@ -779,11 +842,6 @@ function nodeBody(n) {
     const rel = S.motifPath || it.rel;
     return rel ? `<img src="${imgUrl(rel)}" alt="${esc(S.motif)}">` : '<i>未选择</i>';
   }
-  if (n.kind === 'ref') {
-    const r = (S.extraRefs || []).find(x => x.id === n.refId);
-    if (!r) return '<i>已移除</i>';
-    return `<img src="${imgUrl(r.rel)}" alt="${esc(r.label || '参考图')}">`;
-  }
   // 输出卡片：不铺图，用数量做视觉主体。
   return `<div class="n-out-num">${S.slots.size}</div>`;
 }
@@ -791,8 +849,10 @@ function nodeBody(n) {
 // 卡片副标题：说明这张卡片「是什么、会怎么用」，替代原来压在图上的一行小字。
 function nodeMeta(n) {
   if (n.kind === 'subject') {
-    const subj = curSubject();
-    return subj ? '商品主体 · 全图锚定' : '请选择商品';
+    const s = subjectList().find(x => x.rel === n.subjectRel);
+    if (!s) return '请选择商品';
+    return (n.subjectIdx === 0 ? '主商品 · 全图锚定' : '同款 · 其他角度')
+      + (s.size ? ' · ' + s.size[0] + '×' + s.size[1] : '');
   }
   if (n.kind === 'slot') {
     const s = ((S.state || {}).slots || []).find(x => x.key === n.slot) || {};
@@ -811,7 +871,6 @@ function nodeMeta(n) {
     return it?.group ? '背景 · ' + it.group : '背景空镜';
   }
   if (n.kind === 'motif') return '纹样 · 印在器表';
-  if (n.kind === 'ref') return '补充参考 · 自定义上传';
   return '成套输出 · 点「发样」生成';
 }
 
@@ -853,13 +912,17 @@ function renderNodes() {
     // 构图节点用面板里的构图序号（01…），其它参考节点不编号，避免两套序号打架。
     const no = slotIdx >= 0 ? String(slotIdx + 1).padStart(2, '0') : '';
     const folded = S.folded.has(n.id);
-    const removable = n.kind !== 'output' && n.kind !== 'subject';
+    // 主体节点也能删：等同从左侧主体组移除这一张。
+    const removable = n.kind !== 'output';
     const x = n.x;
     const y = n.y;
     const meta = nodeMeta(n);
     // 图片区高度由素材比例决定，卡片整体高度跟着变；信息条固定在卡片底部。
+    // 折叠时只去掉信息条，图片仍是完整比例，不会被裁成一条横带。
     const size = nodeSize(n);
-    const imgH = folded ? FOLD_IMG_H : Math.round(size.h - CARD_PAD * 2 - CARD_INFO_H);
+    // 未折叠时卡片高度里还含 46px 信息条，图片区要把这部分扣掉；
+    // 折叠时卡片高度已经只剩图片，不能再减。
+    const imgH = Math.round(size.h - CARD_PAD * 2 - (folded ? 0 : CARD_INFO_H));
     return `<div class="node ${n.kind === 'output' ? 'out' : ''} ${folded ? 'folded' : ''}"
         data-id="${n.id}" data-kind="${n.kind}"
         style="left:${Math.round(x)}px;top:${Math.round(y)}px;height:${Math.round(size.h)}px">
@@ -899,21 +962,16 @@ function removeNode(id) {
   const n = S.nodes.find(x => x.id === id);
   if (!n) return;
   if (n.kind === 'output') return toast('输出节点不能删除', 'warn');
-  if (n.kind === 'subject') return toast('商品主体不能删，请在左侧换商品', 'warn');
+  // 主体节点可以直接删：等同从左侧主体组里移除这一张。
+  if (n.kind === 'subject') {
+    removeSubject(n.subjectRel);
+    return;
+  }
   // 删节点等于取消这个参考：左侧选项同步取消，节点由 syncNodes 统一移除。
   if (n.kind === 'camera') S.camera = '';
   else if (n.kind === 'light') S.light = '';
   else if (n.kind === 'bg') S.bg = '';
   else if (n.kind === 'motif') { S.motif = ''; S.motifPath = ''; }
-  else if (n.kind === 'ref') {
-    // 参考图只属于画布，删节点就是把它从本次送图里去掉。
-    S.extraRefs = (S.extraRefs || []).filter(x => x.id !== n.refId);
-    renderNodes();
-    renderLibSlots();
-    paintSummary();
-    auditSoon();
-    return toast('已移除参考图');
-  }
   else if (n.kind === 'slot') {
     S.slots.delete(n.slot);
     if (S.activeSlot === n.slot) S.activeSlot = null;
@@ -928,7 +986,7 @@ function removeNode(id) {
 }
 
 const ADD_MENU = [
-  { kind: 'ref', label: '参考图（上传）' },
+  { kind: 'subject', label: '商品主体（上传）' },
   { kind: 'camera', label: '机位' },
   { kind: 'light', label: '光位' },
   { kind: 'bg', label: '背景' },
@@ -943,8 +1001,8 @@ function toggleAddMenu() {
   m.innerHTML = ADD_MENU.map(x => `<button data-k="${x.kind}">${x.label}</button>`).join('');
   $$('#addMenu button').forEach(b => b.onclick = () => {
     m.classList.remove('on');
-    // 参考图不是从素材库里选，直接开文件选择框上传。
-    if (b.dataset.k === 'ref') return pickRefImage();
+    // 「商品主体（上传）」直接开文件选择框，其余开素材选择器。
+    if (b.dataset.k === 'subject') { $('#fileInput').value = ''; $('#fileInput').click(); return; }
     openPicker(b.dataset.k);
   });
   m.classList.toggle('on', open);
@@ -954,7 +1012,10 @@ function toggleAddMenu() {
 function paintSummary() {
   const c = curCat();
   $('#willGen').textContent = S.slots.size;
-  $('#sumSubject').textContent = curSubject()?.label || '未选择';
+  const subs = subjectList();
+  $('#sumSubject').textContent = subs.length
+    ? subs[0].label + (subs.length > 1 ? ' +' + (subs.length - 1) : '')
+    : '未选择';
   $('#sumPoints').textContent = S.sp.size ? [...S.sp].join('、') : '未选';
   $('#sumSlots').textContent = S.slots.size ? S.slots.size + ' 张' : '未选';
   $('#sumCamera').textContent = findIn(lib().cameras, S.camera).label || '—';
@@ -988,9 +1049,9 @@ function promptPayload() {
     // 农产品确认后，预览要和真正发出去的一致；否则预览会一直显示「需要确认」。
     motif_confirmed: !!S.motifConfirmed,
     subject_path: S.subject,
+    subject_paths: (S.subjects || []).map(x => x.rel),
     slot_refs: S.slotRefs, camera_refs: S.cameraRefs, light_refs: S.lightRefs,
     bg_refs: S.bgRefs, motif_refs: S.motifRefs,
-    extra_refs: (S.extraRefs || []).map(r => r.rel),
   };
 }
 
@@ -1118,13 +1179,13 @@ let undoing = false;
 
 function workSnapshot() {
   return {
-    cat: S.cat, subject: S.subject, slots: [...S.slots], sp: [...S.sp],
+    cat: S.cat, subject: S.subject, subjects: S.subjects || [],
+    slots: [...S.slots], sp: [...S.sp],
     motif: S.motif, motifPath: S.motifPath, light: S.light, camera: S.camera,
     bg: S.bg, ratio: S.ratio, narrative: S.narrative, sku: S.sku,
     userPrompt: S.userPrompt, slotRefs: S.slotRefs, cameraRefs: S.cameraRefs,
     lightRefs: S.lightRefs, bgRefs: S.bgRefs, motifRefs: S.motifRefs,
     promptDraft: S.promptDraft || {}, motifConfirmed: !!S.motifConfirmed,
-    extraRefs: S.extraRefs || [],
   };
 }
 
@@ -1155,12 +1216,18 @@ function applySnapshot(c, opt = {}) {
   if (!c) return false;
   const cats = ((S.state || {}).categories || []).map(x => x.key);
   if (c.cat && cats.includes(c.cat)) S.cat = c.cat;
-  if (typeof c.subject === 'string') S.subject = c.subject || null;
+  // 主体组：新快照存 subjects，旧快照只有单个 subject，两种都要能恢复。
+  if (Array.isArray(c.subjects)) {
+    S.subjects = c.subjects.filter(x => x && typeof x.rel === 'string' && x.rel)
+      .map(x => ({ rel: x.rel, label: x.label || '', size: x.size || null, alpha: !!x.alpha }));
+  } else if (typeof c.subject === 'string') {
+    S.subjects = c.subject ? [{ rel: c.subject }] : [];
+  }
   // 缓存里的主体可能已被删掉 / 是旧路径；回退到该品类第一个预设主体，
   // 否则刷新后工作台是一张「未选择商品」的空壳。
-  if (!curSubject()) {
+  if (!S.subjects.length) {
     const first = (curCat()?.subjects || [])[0];
-    S.subject = first ? first.rel : null;
+    S.subjects = first ? [{ rel: first.rel }] : [];
   }
   // 刷新恢复时忽略空构图（避免停在「0 张可发」的死状态）；
   // 撤销时必须尊重空构图，否则用户清空后撤不回去。
@@ -1174,10 +1241,6 @@ function applySnapshot(c, opt = {}) {
     .forEach(k => { if (c[k] && typeof c[k] === 'object') S[k] = c[k]; });
   if (c.promptDraft && typeof c.promptDraft === 'object') S.promptDraft = c.promptDraft;
   if (typeof c.motifConfirmed === 'boolean') S.motifConfirmed = c.motifConfirmed;
-  if (Array.isArray(c.extraRefs)) {
-    // 只恢复文件还在的参考图，避免刷新后出现一堆空白节点。
-    S.extraRefs = c.extraRefs.filter(r => r && r.rel && r.id);
-  }
   // 画布位置、连线、视野都跟着工作台一起恢复；只恢复合法值。
   if (c.nodePos && typeof c.nodePos === 'object') {
     S.nodePos = {};
@@ -1348,6 +1411,7 @@ async function placeOrder() {
     const { id } = await api('/api/jobs', {
       category: S.cat,
       subject_path: S.subject,
+      subject_paths: (S.subjects || []).map(x => x.rel),
       slots: [...S.slots],
       selling_points: [...S.sp],
       light: S.light,
@@ -1367,7 +1431,6 @@ async function placeOrder() {
       light_refs: S.lightRefs,
       bg_refs: S.bgRefs,
       motif_refs: S.motifRefs,
-      extra_refs: (S.extraRefs || []).map(r => r.rel),
     }, 'POST');
     S.jobId = id;
     await pollJob(id);
@@ -1625,7 +1688,10 @@ function openOrder(id) {
   if (!o) return;
   S.order = o;
   S.cat = o.category || S.cat;
-  S.subject = o.subject_path || S.subject;
+  // 新存档带 subject_paths（多主体），旧存档只有 subject_path。
+  const saved = Array.isArray(o.subject_paths) && o.subject_paths.length
+    ? o.subject_paths : (o.subject_path ? [o.subject_path] : []);
+  S.subjects = saved.map(rel => ({ rel }));
   S.slots = new Set(o.slots || []);
   S.sp = new Set(o.selling_points || []);
   S.motif = o.motif_name || '';
@@ -2042,7 +2108,8 @@ function bind() {
   on('#btnCloseModal', () => $('#modal').classList.remove('on'));
   $('#modal').onclick = e => { if (e.target.id === 'modal') $('#modal').classList.remove('on'); };
   $('#provider').onchange = e => { S.provider = e.target.value; };
-  $('#sku').oninput = e => { S.sku = e.target.value.trim() || 'LAIYANG-001'; };
+  // 图集名可留空：空值时后端用默认前缀命名，不要强行塞一个假 SKU。
+  $('#sku').oninput = e => { S.sku = e.target.value.trim(); };
   $('#userPrompt').oninput = e => {
     S.userPrompt = e.target.value;
     $('#promptCount').textContent = e.target.value.length;
@@ -2089,7 +2156,6 @@ function bind() {
   bindShortcuts();
   on('#btnUploadAct', () => $('#fileInput').click());
   $('#fileInput').onchange = upload;
-  $('#refInput').onchange = uploadRefs;
   on('#spClear', () => { S.sp.clear(); renderPoints(); paintSummary(); auditSoon(); });
   on('#btnPromptView', async () => {
     const box = $('#promptBox');
@@ -2207,70 +2273,21 @@ function bind() {
 }
 
 async function upload(e) {
-  const f = e.target.files[0];
-  if (!f) return;
-  const local = URL.createObjectURL(f);
-  $('#thumb').src = local;
-  $('#thumb').classList.remove('empty');
-  $('#subjectName').textContent = f.name.slice(0, 18);
-  $('#subjectMeta').textContent = '抠像中…';
-  const b64 = await new Promise(res => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(f); });
-  try {
-    const r = await api('/api/cutout', { image: b64 }, 'POST');
-    S.subject = r.path;
-    $('#thumb').src = r.url;
-    $('#subjectMeta').textContent = '透明通道已锁定 · ' + r.method;
-    $('#cutHint').textContent = '抠像完成。商品作为第 1 张参考图送进生成模型，纹样会画在它表面上。';
-    renderNodes(); paintSummary();
-    toast('抠像完成：' + r.method);
-  } catch (err) {
-    $('#subjectMeta').textContent = '抠像失败';
-    $('#cutHint').textContent = '抠像失败：' + err.message;
-    toast('抠像失败：' + err.message, 'err');
-  }
-}
-
-/* ---------------- 参考图：用户自己上传的图片节点 ---------------- */
-// 这些图不进左侧面板，只在画布上作为一个节点存在，可自由拖动、可删除。
-// 送图时按顺序排在「补充参考」位置，和主体 / 构图 / 机位 / 光位一起进模型。
-function pickRefImage() {
-  const inp = $('#refInput');
-  if (!inp) return;
-  inp.value = '';
-  inp.click();
-}
-
-async function uploadRefs(e) {
-  const files = [...(e.target.files || [])].slice(0, 5);
+  const files = [...(e.target.files || [])];
   if (!files.length) return;
-  toast('正在上传 ' + files.length + ' 张参考图…');
+  let ok = 0;
   for (const f of files) {
+    const b64 = await new Promise(res => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(f); });
     try {
-      const b64 = await new Promise(res => {
-        const r = new FileReader();
-        r.onload = () => res(r.result);
-        r.readAsDataURL(f);
-      });
-      const r = await api('/api/upload', { image: b64, kind: 'ref' }, 'POST');
-      if (!r || !r.rel) throw new Error('上传失败');
-      const ref = {
-        id: 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
-        rel: r.rel,
-        label: (f.name || '参考图').slice(0, 24),
-        // 位置存在参考图自己身上：节点被 syncNodes 重建后仍能回到用户拖到的地方。
-        x: null, y: null,
-      };
-      S.extraRefs = [...(S.extraRefs || []), ref];
+      const r = await api('/api/cutout', { image: b64 }, 'POST');
+      addSubject({ rel: r.path, label: f.name.replace(/\.[^.]+$/, '').slice(0, 18), size: r.size, alpha: true });
+      ok += 1;
     } catch (err) {
-      toast('「' + (f.name || '图片') + '」上传失败：' + err.message, 'err');
+      toast('「' + (f.name || '图片') + '」抠像失败：' + err.message, 'err');
     }
   }
-  renderNodes();
-  renderLibSlots();
-  paintSummary();
-  auditSoon();
-  saveCache();
-  toast('已加入 ' + (S.extraRefs || []).length + ' 张参考图');
+  e.target.value = '';
+  if (ok) toast('已加入 ' + ok + ' 张主体');
 }
 
 async function uploadMotif(e) {
@@ -2660,11 +2677,6 @@ function startNodeDrag(e, el) {
     el.style.top = Math.round(snapped.y) + 'px';
     if (node) { node.x = Math.round(snapped.x); node.y = Math.round(snapped.y); }
     if (node) S.nodePos[node.id] = { x: node.x, y: node.y };
-    // 参考图的位置另存一份到它自己的数据上，节点重建后不会跳回原位。
-    if (node && node.kind === 'ref') {
-      const ref = (S.extraRefs || []).find(x => x.id === node.refId);
-      if (ref) { ref.x = node.x; ref.y = node.y; }
-    }
     drawWires();
   };
   const up = () => {
