@@ -4,6 +4,10 @@
 
 来样是一个本地运行的 AI 商品商图工作台：上传一到多张商品照，选择品类、卖点、机位、光位、背景、纹样与构图，按电商图位输出成套图片。商品主体会作为参考图进入真实生图模型；`mock` 后端和「像素锁定」才会退回「生成背景 + 回贴原像素」的图层合成。
 
+![来样工作台](docs/screenshots/workbench.png)
+
+*纸本工作台：左侧填单，中间参考编排，右侧叙事与发样。*
+
 ## 当前状态
 
 截至 2026-12-07：
@@ -17,6 +21,23 @@
 - 图集按发样批次分组，支持整组查看、单张下载、整组 ZIP；母题库与三百年为独立内容页。
 - 生图服务商在「设置」里配置，工作台右栏只读显示当前后端；Key 只落本机 `laiyang/config.json`。
 - 视觉系统为「纸本档案」：暖纸底、账册式侧栏、宋体标题、朱砂主按钮。
+
+## 界面预览
+
+| 素材库 | 构图 / 画幅 |
+|---|---|
+| ![素材库](docs/screenshots/library.png) | ![构图与逐张画幅](docs/screenshots/composition-slots.png) |
+| 六类素材先选后进工作台 | 已选构图逐行改画幅 / 删除 |
+
+| 图集 | 母题库 |
+|---|---|
+| ![图集](docs/screenshots/gallery.png) | ![母题库](docs/screenshots/motifs.png) |
+| 批次分组、展开查看、单张下载 | 岭南纹样出处与寓意 |
+
+| 三百年 | 生图 API 设置 |
+|---|---|
+| ![三百年来样史](docs/screenshots/history.png) | ![生图 API 设置](docs/screenshots/settings.png) |
+| 从十三行来样加工到今天的商品照 | 服务商、地址、Key、模型都在本机配置 |
 
 ## 快速开始
 
@@ -101,6 +122,8 @@ python server.py
 旧的 `comfyui` / `template` 适配器仍在 `REGISTRY` 中兼容历史配置，但设置页不再暴露。`openai_compat`、`gemini`、`custom` 尚未对真实第三方端点做端到端验证；`custom` 三种协议只有本地假服务器验证请求格式。
 
 密钥只写入本机 `laiyang/config.json`，接口只返回是否已配置，不回传明文。`config.json`、`out/`、`orders/` 已在 `.gitignore` 中。
+
+部分中转站前面有 Cloudflare：Python 默认 UA 会被判定成脚本请求，返回 `HTTP 403 / error code: 1010`。provider 层现在统一发送浏览器 UA 与 Accept 头；如果仍然被按 IP / 地区封禁，可在设置里开启「通过本机代理转发」。
 
 ## 目录
 

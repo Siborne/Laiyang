@@ -566,6 +566,9 @@ class CustomProviderTests(unittest.TestCase):
                 cls.seen["path"] = self.path
                 cls.seen["ctype"] = self.headers.get("Content-Type") or ""
                 cls.seen["auth"] = self.headers.get("Authorization") or ""
+                cls.seen["ua"] = self.headers.get("User-Agent") or ""
+                cls.seen["accept"] = self.headers.get("Accept") or ""
+                cls.seen["raw"] = raw
                 if "json" in cls.seen["ctype"]:
                     cls.seen["body"] = json.loads(raw.decode("utf-8"))
                 out = json.dumps({"data": [{"b64_json": cls.PNG_B64}]}).encode()
@@ -597,6 +600,9 @@ class CustomProviderTests(unittest.TestCase):
         self.assertEqual(self.seen["auth"], "Bearer test-key")
         self.assertEqual(self.seen["body"]["prompt"], "hello")
         self.assertEqual(self.seen["body"]["model"], "m1")
+        # 中转站常把 urllib 默认 UA 判成脚本，Cloudflare 直接回 403 / 1010。
+        self.assertIn("Mozilla/5.0", self.seen["ua"])
+        self.assertIn("application/json", self.seen["accept"])
 
     def test_openai_img2img_uses_multipart_edits(self):
         p = self.provider(protocol="openai", model="m1",
@@ -606,6 +612,9 @@ class CustomProviderTests(unittest.TestCase):
         self.assertTrue(r.get("bytes"))
         self.assertEqual(self.seen["path"], "/v1/images/edits")
         self.assertIn("multipart/form-data", self.seen["ctype"])
+        self.assertIn(b'name="size"', self.seen["raw"])
+        self.assertIn(b"1024x1024", self.seen["raw"])
+        self.assertIn("Mozilla/5.0", self.seen["ua"])
 
     def test_ark_protocol_puts_images_in_array(self):
         p = self.provider(protocol="ark", model="m2",

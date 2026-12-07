@@ -30,6 +30,30 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(ROOT, "config.json")
 PROXY_URL = os.environ.get("LAIYANG_PROXY_URL") or "http://127.0.0.1:8787/api/proxy"
 
+# Cloudflare / WAF 会把 urllib 默认 UA 识别成脚本请求，部分中转站直接返回
+# HTTP 403 + `error code: 1010`。统一带上浏览器请求头，既不影响 Ark / Gemini，
+# 也让自定义中转与 posewear 的浏览器直连保持一致。
+BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+              "AppleWebKit/537.36 (KHTML, like Gecko) "
+              "Chrome/158.0.0.0 Safari/537.36")
+JSON_ACCEPT = "application/json, text/plain, */*"
+IMAGE_ACCEPT = "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"
+
+
+def http_headers(extra=None, accept=JSON_ACCEPT):
+    """统一请求头。WAF 先看 UA / Accept，再谈业务参数。"""
+    headers = {
+        "User-Agent": BROWSER_UA,
+        "Accept": accept,
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+        "Cache-Control": "no-cache",
+        "Pragma": "no-cache",
+    }
+    if extra:
+        headers.update(extra)
+    return headers
+
+
 DEFAULT_CONFIG = {
     "default": "mock",
     "providers": {
@@ -96,7 +120,8 @@ class ProviderError(Exception):
 
 
 def _download(url, timeout=180):
-    with urllib.request.urlopen(url, timeout=timeout) as r:
+    req = urllib.request.Request(url, headers=http_headers(accept=IMAGE_ACCEPT))
+    with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read()
 
 
@@ -238,7 +263,8 @@ class OpenAICompatProvider(Provider):
         url, extra = self._endpoint(base + "/images/generations")
         req = urllib.request.Request(url,
                                      data=json.dumps(body).encode("utf-8"),
-                                     headers={"Content-Type": "application/json", **self._auth(), **extra},
+                                     headers=http_headers({"Content-Type": "application/json",
+                                                           **self._auth(), **extra}),
                                      method="POST")
         payload = self._call(req, timeout)
         item = (payload.get("data") or [{}])[0]
@@ -262,6 +288,7 @@ class OpenAICompatProvider(Provider):
         field("model", model)
         field("prompt", prompt)
         field("n", "1")
+        field("size", size)
         if self.cfg.get("response_format"):
             field("response_format", self.cfg["response_format"])
         for i, r in enumerate(refs):
@@ -274,8 +301,9 @@ class OpenAICompatProvider(Provider):
         parts.append(("--%s--\r\n" % boundary).encode("utf-8"))
         url, extra = self._endpoint(base + "/images/edits")
         req = urllib.request.Request(url, data=b"".join(parts),
-                                     headers={"Content-Type": "multipart/form-data; boundary=" + boundary,
-                                              **self._auth(), **extra}, method="POST")
+                                     headers=http_headers({
+                                         "Content-Type": "multipart/form-data; boundary=" + boundary,
+                                         **self._auth(), **extra}), method="POST")
         payload = self._call(req, timeout)
         item = (payload.get("data") or [{}])[0]
         if item.get("b64_json"):
@@ -335,8 +363,9 @@ class ArkProvider(Provider):
         url, extra = self._endpoint(base + "/images/generations")
         req = urllib.request.Request(url,
                                      data=json.dumps(body).encode("utf-8"),
-                                     headers={"Content-Type": "application/json",
-                                              "Authorization": "Bearer " + key, **extra},
+                                     headers=http_headers({"Content-Type": "application/json",
+                                                           "Authorization": "Bearer " + key,
+                                                           **extra}),
                                      method="POST")
         payload = self._call(req, int(self.cfg.get("timeout", 300)))
         item = (payload.get("data") or [{}])[0]
@@ -399,7 +428,8 @@ class GeminiProvider(Provider):
         target = "%s/models/%s:generateContent?key=%s" % (base, model, urllib.parse.quote(key))
         url, extra = self._endpoint(target)
         req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"),
-                                     headers={"Content-Type": "application/json", **extra}, method="POST")
+                                     headers=http_headers({"Content-Type": "application/json",
+                                                           **extra}), method="POST")
         try:
             with urllib.request.urlopen(req, timeout=int(self.cfg.get("timeout", 300))) as r:
                 payload = json.loads(r.read().decode("utf-8"))
@@ -498,8 +528,8 @@ class TemplateProvider(Provider):
                     .replace("{size}", size)
                     .replace("{negative}", json.dumps(negative or "", ensure_ascii=False)[1:-1])
                     .replace("{ref_images}", json.dumps(refs, ensure_ascii=False)))
-        headers = {"Content-Type": "application/json"}
-        headers.update(self.cfg.get("headers") or {})
+        headers = http_headers({"Content-Type": "application/json",
+                                **(self.cfg.get("headers") or {})})
         if self.cfg.get("api_key") and "Authorization" not in headers:
             headers["Authorization"] = "Bearer " + self.cfg["api_key"]
         target, extra = self._endpoint(url)
@@ -584,6 +614,7 @@ class CustomProvider(Provider):
         field("model", model)
         field("prompt", prompt)
         field("n", "1")
+        field("size", size)
         if self.cfg.get("response_format"):
             field("response_format", self.cfg["response_format"])
         for i, r in enumerate(refs):
@@ -600,7 +631,7 @@ class CustomProvider(Provider):
         target, extra = self._endpoint(base + "/images/edits")
         headers.update(extra)
         req = urllib.request.Request(target, data=b"".join(parts),
-                                     headers=headers, method="POST")
+                                     headers=http_headers(headers), method="POST")
         return self._pick(self._call(req, timeout), "custom:openai-edit")
 
     # ---------- 火山方舟协议 ----------
@@ -668,7 +699,7 @@ class CustomProvider(Provider):
         target, extra = self._endpoint(url)
         headers.update(extra)
         req = urllib.request.Request(target, data=json.dumps(body).encode("utf-8"),
-                                     headers=headers, method="POST")
+                                     headers=http_headers(headers), method="POST")
         return self._call(req, timeout)
 
     def _call(self, req, timeout):

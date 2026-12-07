@@ -71,7 +71,9 @@ def _safe(rel):
 
 
 def _download(url):
-    with urllib.request.urlopen(url, timeout=180) as r:
+    req = urllib.request.Request(url, headers=prov_mod.http_headers(
+        accept=prov_mod.IMAGE_ACCEPT))
+    with urllib.request.urlopen(req, timeout=180) as r:
         return r.read()
 
 
@@ -961,7 +963,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if ptype == "ark" or (ptype == "custom" and item.get("protocol") == "ark"):
                 url = base + "/models"
-                hdrs = {"Authorization": "Bearer " + key} if key else {}
+                hdrs = prov_mod.http_headers(
+                    {"Authorization": "Bearer " + key} if key else {})
                 url, extra = _proxy_target(url, item)
                 hdrs.update(extra)
                 req = urllib.request.Request(url, headers=hdrs)
@@ -974,7 +977,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True, "message": msg, "models": ids[:40]})
             if ptype in ("openai_compat", "gemini", "custom"):
                 url = base + "/models" if ptype == "openai_compat" else base + "/models"
-                hdrs = {"Authorization": "Bearer " + key} if key else {}
+                hdrs = prov_mod.http_headers(
+                    {"Authorization": "Bearer " + key} if key else {})
                 url, extra = _proxy_target(url, item)
                 hdrs.update(extra)
                 req = urllib.request.Request(url, headers=hdrs)

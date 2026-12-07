@@ -87,6 +87,7 @@
 - 补充要求会以「补充要求：…」拼到每张图提示词末尾；「07 提示词」展开时顶部单独显示已拼入内容，输入补充要求会实时重拉预览，不用滚到 textarea 底部确认。
 - 构图是「商品位置、占比、文案安全区」，背景是独立的环境空镜库，两者解耦；用户选了背景时提示词以背景库为准，不再叠加场景自带环境描述。
 - provider 层支持 `ark`（Seedream 文生图 + 多参考图生图）、`openai_compat`（generations + edits multipart）、`gemini`（inlineData 多图）、`custom`（设置页三协议：`openai` / `ark` / `raw`）。`comfyui` / `template` 仍在 `REGISTRY` 里兼容历史配置，但设置页不再暴露。
+- provider 的 HTTP 请求统一走 `providers.http_headers()`，带浏览器 UA / Accept / Accept-Language。中转站被 Cloudflare 判成脚本时常见 `HTTP 403 / error code: 1010`；不要再退回 urllib 默认 UA。OpenAI 兼容的 edits 必须带 `size` 字段。
 - 工作台右栏不再放服务商下拉框；只读显示当前后端名称，「设置」是唯一切换入口。`S.provider` 由 `/api/providers` 的 `default` 注入，保存设置后重新拉取。
 - **API 一律由使用者自己提供**：设置页填地址 / 密钥 / 模型，密钥只落本机 `laiyang/config.json`，仓库与预设图脚本都不带凭证。`custom` + `raw` 的模板占位符 `{prompt}` / `{negative}` 按 JSON 字符串转义，`{ref_images}` 替换为 data URL 数组，拼完不是合法 JSON 会在本地直接报错。
 - **业务事实（别再写错）**：真实后端下 `mode = i2i`，`refs_used` 包含 `subject`，商品主体**会进入生成模型**，模型返回整图，不做回贴合成。「商品主体像素不进入生成模型」是早期错误说法，已从 meta、三百年页和本文档删除。只有 mock 与手动勾「像素锁定」才走 `pipeline.compose()` 图层合成，那是离线演示与修复手段，不是主路径。
