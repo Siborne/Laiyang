@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>来样 LAIYANG · 一件商品，一套可上架的图</title>
+<meta name="description" content="来样 LAIYANG：上传一张商品照，自由编排机位 / 光位 / 构图 / 参考图等节点，输出一套按电商构图排好序的商品图。">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23B33A2B'/%3E%3Ctext x='16' y='23' font-size='19' text-anchor='middle' fill='%23fff' font-family='serif'%3E样%3C/text%3E%3C/svg%3E">
+</head>
+<body>
+
+<header class="topbar">
+  <a class="brand" href="#" data-nav="work">
+    <span class="mark">样</span>
+    <b>来样</b><span class="latin">LAIYANG</span>
+  </a>
+  <nav class="nav">
+    <a href="#" data-view="library">素材库</a>
+    <a href="#" data-view="work">工作台</a>
+    <a href="#" data-view="gallery">图集</a>
+    <a href="#" data-view="motifs">母题库</a>
+    <a href="#" data-view="history">三百年</a>
+  </nav>
+  <div class="top-right">
+    <button class="pill" id="provPillBox" type="button" title="生图服务设置">
+      <span class="dot" id="dot"></span><span id="provPill">离线演示</span>
+    </button>
+    <button class="icon-btn" id="btnSet" title="设置" aria-label="设置">⚙</button>
+    <a class="icon-btn gh-btn" href="https://github.com/Siborne/Laiyang"
+       target="_blank" rel="noopener noreferrer" title="GitHub 仓库" aria-label="GitHub 仓库">
+      <svg viewBox="0 0 16 16" width="18" height="18" fill="currentColor" aria-hidden="true">
+        <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38
+          0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13
+          -.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66
+          .07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15
+          -.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27
+          .68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12
+          .51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48
+          0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.012 8.012 0 0 0 16 8
+          c0-4.42-3.58-8-8-8z"/>
+      </svg>
+    </a>
+  </div>
+</header>
+
+<main>
+
+<!-- ============ 素材库（首屏） ============ -->
+<section class="view on" id="view-library">
+  <div class="page lib-page">
+    <header class="lib-hero">
+      <div>
+        <p class="kicker">MATERIAL LIBRARY</p>
+        <h1>素材库</h1>
+        <p class="sub">先挑素材，再进工作台。机位、光位、背景、纹样、构图、商品，六类都能点进去看图选。</p>
+      </div>
+      <button class="primary lib-go" id="btnGoWork">进入工作台 →</button>
+    </header>
+    <div class="lib-bar">
+      <div class="lib-tabs" id="libTabs"></div>
+      <div class="lib-count" id="libCount"></div>
+    </div>
+    <div class="lib-cats" id="libCats"></div>
+    <div class="lib-grid" id="libGrid"></div>
+  </div>
+</section>
+
+<!-- ============ 递样台 ============ -->
+<section class="view" id="view-work">
+  <div class="stage" id="stage">
+    <aside class="rail">
+      <section class="group">
+        <div class="g-head"><span class="g-no">00</span><span class="g-title">品类</span></div>
+        <div class="cats" id="catBox"></div>
+      </section>
+
+      <section class="group">
+        <div class="g-head"><span class="g-no">01</span><span class="g-title">商品主体</span>
+          <span class="count" id="subjCount">0</span>
+          <button class="g-act" id="btnUploadAct">上传照片</button>
+          <input type="file" id="fileInput" accept="image/*" multiple hidden>
+        </div>
+        <div class="subj-list" id="subjectList"></div>
+        <div class="subj-acts">
+          <button class="mini" id="btnPickSubject" title="从素材库选择">从素材库选择</button>
+        </div>
+        <p class="hint" id="cutHint">商品主体作为参考图进入模型，背景、机位、光位、纹样都交给生成模型重画。</p>
+      </section>
+
+      <section class="group">
+        <div class="g-head"><span class="g-no">02</span><span class="g-title">卖点</span>
+          <span class="count" id="spCount">0</span>
+          <button class="g-act" id="spClear">清空</button>
+        </div>
+        <div class="chips" id="spChips"></div>
+        <div class="sp-add">
+          <input id="spInput" maxlength="24" placeholder="直接输入卖点，回车添加">
+          <button class="mini" id="spAdd">添加</button>
+        </div>
+        <p class="hint">建议 3–5 个。可直接输入自定义卖点；卖点会写进提示词。</p>
+      </section>
+
+      <section class="group">
+        <div class="g-head"><span class="g-no">03</span><span class="g-title">素材槽</span></div>
+        <div class="lib-slots" id="libSlots"></div>
+        <p class="hint" style="margin:8px 13px 12px">点任意一格挑机位、光位、背景、纹样；自己的参考图请加在上面的「商品主体」里。</p>
+      </section>
+
+      <section class="group">
+        <div class="g-head"><span class="g-no">04</span><span class="g-title">构图 / 画幅</span>
+          <span class="count" id="slotCount">0</span>
+          <button class="g-act" id="btnPickSlot">从库中选</button>
+        </div>
+        <p class="hint" style="margin:-4px 13px 8px">已选构图会各出一张，画幅可逐张改；删除即取消该构图。</p>
+        <div class="slot-list" id="slotBox"></div>
+      </section>
+
+      <section class="group">
+        <div class="g-head"><span class="g-no">05</span><span class="g-title">图集名</span></div>
+        <div class="sel-row" style="padding:0 13px 13px">
+          <label class="sel wide"><span>这一批图的名称（可留空）</span>
+            <input id="sku" placeholder="例：增城荔枝 · 秋日上架" maxlength="40"></label>
+        </div>
+        <p class="hint" style="margin:-6px 13px 12px">只用来命名这一组图和导出文件，不参与生成。</p>
+      </section>
+
+      <section class="group">
+        <div class="g-head"><span class="g-no">06</span><span class="g-title">补充要求</span></div>
+        <textarea id="userPrompt" maxlength="300" placeholder="例：整体再亮一点；台面换成浅灰水泥；加一点晨雾"></textarea>
+        <div class="counter"><span id="promptCount">0</span>/300</div>
+      </section>
+
+      <!-- 提示词预览：把这次真正发给模型的话摊开，可改、可恢复 -->
+      <section class="group">
+        <div class="g-head">
+          <span class="g-no">07</span><span class="g-title">提示词</span>
+          <button class="g-act" id="btnPromptView">查看</button>
+        </div>
+        <p class="hint" id="motifHint" style="margin:0 13px 10px">纹样会印在商品表面，不是背景贴图。</p>
+        <div class="pv-box" id="promptBox"></div>
+      </section>
+    </aside>
+
+    <div class="splitter" data-split="left" role="separator" aria-orientation="vertical"
+         title="拖动调整左栏宽度 · 双击复位"></div>
+
+    <section class="canvas">
+      <div class="c-head">
+        <div class="tabs">
+          <button class="on" data-tab="board">编排</button>
+          <button data-tab="gallery">图集</button>
+        </div>
+        <span class="c-hint">空白处拖动平移 · 滚轮缩放 · 双击空白回到全景 · 选中什么就送什么，无需接线</span>
+        <div class="c-tools">
+          <button class="tbtn" id="btnUndo" title="撤销上一步（Ctrl / ⌘ + Z）" disabled>撤销</button>
+          <button class="tbtn" id="btnExport">整包导出</button>
+          <button class="tbtn" id="btnFocus">专注</button>
+        </div>
+      </div>
+
+      <div class="board" id="board">
+        <!-- 工具栏固定在视口，不跟着画布平移 / 缩放。 -->
+        <div class="board-tools">
+          <button class="bt" id="btnAddNode" title="添加参考节点">＋ 节点</button>
+          <div class="add-menu" id="addMenu"></div>
+          <button class="bt" id="btnFoldAll" title="折叠/展开全部节点">折叠</button>
+          <button class="bt" id="btnTidy" title="重新排列">整理</button>
+          <span class="zoom-box">
+            <button class="bt" id="btnZoomOut" title="缩小（滚轮）">－</button>
+            <button class="bt zoom-val" id="btnZoomReset" title="恢复 100%">100%</button>
+            <button class="bt" id="btnZoomIn" title="放大（滚轮）">＋</button>
+          </span>
+        </div>
+        <svg class="wire" id="wire" preserveAspectRatio="none"></svg>
+        <div class="zoom-layer" id="zoomLayer">
+          <div class="nodes" id="nodes"></div>
+          <div class="guide v" id="guideV"></div>
+          <div class="guide h" id="guideH"></div>
+        </div>
+        <!-- 出图进度：留在工作台里，不跳页；完成后可最小化 -->
+        <div class="job" id="job" aria-live="polite">
+          <div class="job-head">
+            <span class="job-dot"></span>
+            <b id="jobTitle">正在出图</b>
+            <span class="job-pct" id="jobPct">0%</span>
+            <button class="job-btn" id="jobMin" title="最小化">－</button>
+          </div>
+          <div class="job-bar"><i id="jobBar"></i></div>
+          <div class="job-sub"><span id="jobStep">准备中</span><b id="jobCount">0 / 0</b></div>
+          <!-- 失败原因要能整段复制去搜，别只显示一行被截断的文案 -->
+          <div class="job-err" id="jobErr">
+            <div class="job-err-h"><span>失败原因</span><button class="mini" id="jobErrCopy">复制</button></div>
+            <pre id="jobErrText"></pre>
+          </div>
+          <div class="job-done" id="jobDone">
+            <div class="job-thumbs" id="jobThumbs"></div>
+            <div class="job-act">
+              <button class="tbtn" id="jobOpenGallery">在图集查看</button>
+              <button class="tbtn" id="jobClose">关闭</button>
+            </div>
+          </div>
+        </div>
+        <button class="job-pill" id="jobPill">出图中 <b id="jobPillPct">0%</b></button>
+      </div>
+
+      <div class="gallery-wrap" id="galleryWrap">
+        <div class="gallery-head">
+          <div><b>成套样张</b><span id="galleryMeta">发样后按构图顺序揭晓</span></div>
+          <button class="tbtn" id="btnExport2">导出 ZIP</button>
+        </div>
+        <div class="gallery" id="gallery"></div>
+        <div class="empty" id="galleryEmpty">
+          <div><span class="big serif">图 集</span>点右下「发样」，成套样张在此依次揭晓</div>
+        </div>
+      </div>
+    </section>
+
+    <div class="splitter" data-split="right" role="separator" aria-orientation="vertical"
+         title="拖动调整右栏宽度 · 双击复位"></div>
+
+    <aside class="rail right">
+      <div class="api">
+        <span class="dot" id="apiDot"></span>
+        <div class="info">
+          <small>生图后端</small>
+          <b id="provName">未配置</b>
+        </div>
+        <button class="set" id="btnSet2">设置</button>
+      </div>
+
+      <section class="group">
+        <div class="g-head"><span class="g-title">叙事</span></div>
+        <div class="narr" id="narrBox"></div>
+      </section>
+
+      <section class="group">
+        <div class="g-head"><span class="g-title">来样单摘要</span></div>
+        <div class="kv">
+          <div class="row"><span>主体</span><b id="sumSubject">—</b></div>
+          <div class="row"><span>卖点</span><b id="sumPoints">—</b></div>
+          <div class="row"><span>构图</span><b id="sumSlots">—</b></div>
+          <div class="row"><span>机位</span><b id="sumCamera">—</b></div>
+          <div class="row"><span>光位</span><b id="sumLight">—</b></div>
+          <div class="row"><span>背景</span><b id="sumBg">—</b></div>
+          <div class="row"><span>纹样</span><b id="sumMotif">—</b></div>
+          <div class="row"><span>画幅</span><b id="sumRatio">—</b></div>
+          <div class="row"><span>后端</span><b id="provState">—</b></div>
+        </div>
+      </section>
+
+      <div class="cta">
+        <div class="lead">将生成 <b id="willGen">0</b> 张 · <span id="routeHint">有图走图生图</span></div>
+        <button class="primary" id="btnOrder"><span class="spin"></span><span>发样</span></button>
+        <div class="status" id="status">就绪</div>
+      </div>
+    </aside>
+  </div>
+</section>
+
+<!-- ============ 图集 ============ -->
+<section class="view" id="view-gallery">
+  <div class="page">
+    <header class="page-head">
+      <div>
+        <p class="kicker">GALLERY · 出图记录</p>
+        <h1>图集</h1>
+        <p class="sub">每发一次样就是一组。点任意一组看大图，支持单张下载与整组打包。</p>
+      </div>
+      <div class="page-act">
+        <div class="seg" id="galleryMode" role="group" aria-label="图集视图">
+          <button data-mode="sets" class="on">图集</button>
+          <button data-mode="all">展开</button>
+        </div>
+        <button class="tbtn" onclick="document.querySelector('[data-view=work]').click()">回工作台</button>
+      </div>
+    </header>
+    <!-- 每次发样为一组；组内缩略图一行至少 6 个 -->
+    <div class="set-grid" id="gallerySets"></div>
+  </div>
+</section>
+
+<!-- ============ 图集：单组悬浮窗 ============ -->
+<div class="lightbox" id="setLightbox" aria-hidden="true">
+  <div class="lb-panel">
+    <header class="lb-head">
+      <div>
+        <b id="lbTitle">—</b>
+        <span id="lbMeta">—</span>
+      </div>
+      <div class="lb-act">
+        <button class="tbtn" id="lbDelete">删除这一组</button>
+        <button class="tbtn" id="lbZip">整组下载 ZIP</button>
+        <button class="lb-x" id="lbClose" aria-label="关闭">×</button>
+      </div>
+    </header>
+    <div class="lb-grid" id="lbGrid"></div>
+  </div>
+</div>
+
+<!-- ============ 图集：单张放大 ============ -->
+<div class="zoomview" id="imgZoom" aria-hidden="true">
+  <div class="zv-panel">
+    <header class="zv-head">
+      <div>
+        <b id="zvTitle">—</b>
+        <span id="zvMeta">—</span>
+      </div>
+      <div class="zv-act">
+        <button class="tbtn" id="zvPrev">上一张</button>
+        <button class="tbtn" id="zvNext">下一张</button>
+        <a class="tbtn zv-dl" id="zvDl" download>下载这张</a>
+        <button class="lb-x" id="zvClose" aria-label="关闭">×</button>
+      </div>
+    </header>
+    <div class="zv-body"><img id="zvImg" alt=""></div>
+  </div>
+</div>
+
+<!-- ============ 母题库 ============ -->
+<section class="view" id="view-motifs">
+  <div class="page motif-page">
+    <header class="scroll-head">
+      <div class="sh-rule"></div>
+      <p class="kicker">MOTIF ARCHIVE · 岭南纹样志</p>
+      <h1>华商母题库</h1>
+      <p class="sh-sub">纹样不是贴在器物上的花纹，是一套讲给买主听的话。<br>
+        三百年前，广州工匠照着外商递来的图样落笔；今天，这些母题换了一种方式，继续替商品说话。</p>
+      <div class="sh-rule"></div>
+    </header>
+
+    <div class="motif-scroll" id="motifScroll"></div>
+
+    <section class="m-note">
+      <span class="m-note-seal">界</span>
+      <div>
+        <b>使用边界</b>
+        <p>母题只作为背景层纹理与叙事语气出现，不覆盖、不改写商品本体纹样。涉及「文物同款」「1:1 复刻」的表述，请自行核实授权与来源。这是对匠人的尊重，也是对买主的诚实。</p>
+      </div>
+    </section>
+  </div>
+</section>
+
+<!-- ============ 三百年 ============ -->
+<section class="view" id="view-history">
+  <div class="page history-page">
+    <header class="scroll-head">
+      <div class="sh-rule"></div>
+      <p class="kicker">THREE HUNDRED YEARS · 来样编年</p>
+      <h1>三百年来样史</h1>
+      <p class="sh-sub">康熙二十四年，粤海关开；此后三百年，广州的生意始终从「一张样」开始。<br>
+        外商递样，工匠出样。工具换了，规矩没换。</p>
+      <div class="sh-rule"></div>
+    </header>
+
+    <div class="chronicle">
+      <article class="ch-item">
+        <div class="ch-year"><b>1685</b><span>康熙二十四年</span></div>
+        <figure class="ch-plate">
+          <img src="assets/history/1685-factories-1805.jpg"
+               alt="约 1805 年十三行商馆与珠江上的驳船，外销玻璃画">
+          <figcaption>图版 · 十三行商馆（约 1805 年外销玻璃画，示意）</figcaption>
+        </figure>
+        <div class="ch-text">
+          <h3>粤海关设立</h3>
+          <p>广州成为对外贸易口岸。外商带着样货与纹样图册上岸，在十三行的商馆里摊开一张纸样，交给本地工匠照着做。这是「来样加工」四个字最早的写法。</p>
+          <p class="ch-quote">「夷商所携样货，皆由行商代觅工匠，照式制造。」</p>
+        </div>
+      </article>
+
+      <article class="ch-item flip">
+        <div class="ch-year"><b>1757</b><span>乾隆二十二年</span></div>
+        <figure class="ch-plate">
+          <img src="assets/history/1757-factories-borget.jpg"
+               alt="广州商馆前的珠江与驳船，博尔热绘，1842 年石版画">
+          <figcaption>图版 · 珠江上的商馆（博尔热 1842 年石版画，示意）</figcaption>
+        </figure>
+        <div class="ch-text">
+          <h3>一口通商</h3>
+          <p>十三行成为唯一对外通商口岸。广彩、丝绸、茶叶从这里装船出海，纹样按外商来样定制：一只杯子上的山水，可能是为某位伦敦商人画的。</p>
+          <p class="ch-quote">中国工匠第一次为「别人的审美」落笔。</p>
+        </div>
+      </article>
+
+      <article class="ch-item">
+        <div class="ch-year"><b>1868</b><span>同治七年</span></div>
+        <figure class="ch-plate">
+          <img src="assets/history/1868-whampoa-1850.jpg"
+               alt="黄埔锚地的帆船与远山，煜呱绘，约 1850 年油画">
+          <figcaption>图版 · 黄埔锚地（煜呱约 1850 年油画）</figcaption>
+        </figure>
+        <div class="ch-text">
+          <h3>USG 幸运瓷</h3>
+          <p>一位美国船长在广州定制「USG」纹样瓷器，赠予格兰特总统夫妇。一件中国瓷器，成了一份跨洋的人情。来样加工从批量订单，走进了私人定制。</p>
+          <p class="ch-quote">器物流转的地方，就是关系生长的地方。</p>
+        </div>
+      </article>
+
+      <article class="ch-item flip">
+        <div class="ch-year"><b>1900s</b><span>清末民初</span></div>
+        <figure class="ch-plate">
+          <img src="assets/history/1900s-hong-merchant.jpg"
+               alt="清代商人肖像，钱纳利绘，约 1825 年">
+          <figcaption>图版 · 行商肖像（钱纳利约 1825 年）</figcaption>
+        </figure>
+        <div class="ch-text">
+          <h3>侨批与商号</h3>
+          <p>侨批是汇款与家书合一的凭证，朱红印章盖下去，代表「钱到、话到、信用到」。商号票据、印章、暗记，构成岭南商业最早的信用体系。</p>
+          <p class="ch-quote">在没有合同的年代，一枚章就是一份承诺。</p>
+        </div>
+      </article>
+
+      <article class="ch-item now">
+        <div class="ch-year"><b>2026</b><span>今</span></div>
+        <figure class="ch-plate now-plate">
+          <img src="assets/history/2026-studio.jpg"
+               alt="现代影棚里的青花瓷瓶与相机">
+          <figcaption>今日来样 · 影棚示意（本项目实拍素材合成）</figcaption>
+        </figure>
+        <div class="ch-text">
+          <h3>来样 LAIYANG</h3>
+          <p>商户递一张商品照，AI 出整套电商构图。主体、机位、光位、参考图一起进模型，商品在画面里被重新打光、重新布景——这是把「工匠照式制造」的手艺，翻译成了今天能用的规矩。</p>
+          <p class="ch-quote">三百年前递的是纸样，今天递的是照片。</p>
+        </div>
+      </article>
+    </div>
+
+    <div class="manifesto">
+      <div class="mf-seal">样</div>
+      <p>三百年前，外商递样，工匠出样。</p>
+      <p>今天，商户递样，AI 出图。</p>
+      <b>来样，是把「定制」重新还给小商户。</b>
+      <span class="mf-sign">— 广州 · 十三行旧址 往西三里</span>
+    </div>
+
+    <footer class="ch-credit">
+      <b>图版来源</b>
+      <p>本页历史图版均为公有领域（Public Domain），取自 Wikimedia Commons，仅作历史氛围示意，不代表事件发生当日的真实影像：</p>
+      <ul>
+        <li>十三行商馆与珠江 · 佚名中国画家，约 1805 年外销玻璃画</li>
+        <li>珠江上的商馆 · Auguste Borget 绘、Eugène Cicéri 石版，1842 年</li>
+        <li>黄埔锚地 · 煜呱（Youqua）绘，约 1850 年布面油画，皮博迪·埃塞克斯博物馆</li>
+        <li>行商肖像 · 钱纳利（George Chinnery）绘，约 1825 年，V&amp;A</li>
+        <li>今日来样 · 本项目自有素材（青花瓷瓶主体 + 程序合成影棚背景），示意，非历史影像</li>
+      </ul>
+    </footer>
+  </div>
+</section>
+
+</main>
+
+<!-- 设置弹窗：客户自己填服务商 / 地址 / 密钥 / 模型 -->
+<div class="modal" id="modal">
+  <div class="modal-box set">
+    <header>
+      <b>生图 API 设置</b>
+      <button class="x" id="btnCloseModal">×</button>
+    </header>
+    <div class="set-body">
+      <div class="set-sec">服务商</div>
+      <div class="prov" id="provPick"></div>
+
+      <div class="set-sec">连接</div>
+      <label class="fld" id="fldProto" style="display:none">
+        <span>接口协议</span>
+        <select id="cfgProto">
+          <option value="openai">OpenAI 兼容（/images/generations + /images/edits）</option>
+          <option value="ark">火山方舟（/images/generations，image 数组）</option>
+          <option value="raw">完全自定义（自己填 URL 与请求体模板）</option>
+        </select>
+      </label>
+      <label class="fld">
+        <span>模型地址 Base URL</span>
+        <input id="cfgBase" spellcheck="false" autocomplete="off" placeholder="https://ark.cn-beijing.volces.com/api/v3">
+      </label>
+      <label class="fld" id="fldUrl" style="display:none">
+        <span>完整请求 URL</span>
+        <input id="cfgUrl" spellcheck="false" autocomplete="off" placeholder="https://your-gateway.com/v1/images/generations">
+      </label>
+      <label class="fld">
+        <span>API Key</span>
+        <span class="kw">
+          <input id="cfgKey" type="password" spellcheck="false" autocomplete="off" placeholder="粘贴你的密钥">
+          <button class="sm ghost" type="button" id="cfgEye">显示</button>
+        </span>
+      </label>
+      <label class="fld">
+        <span>模型名 Model</span>
+        <input id="cfgModel" spellcheck="false" autocomplete="off" list="cfgModels" placeholder="doubao-seedream-5-0-flash-260915">
+        <datalist id="cfgModels"></datalist>
+      </label>
+      <div id="fldRaw" style="display:none">
+        <label class="fld">
+          <span>请求体模板（JSON，支持 {prompt} {size} {negative} {ref_images}）</span>
+          <textarea id="cfgBody" spellcheck="false" placeholder='{"model":"your-model","prompt":"{prompt}","size":"{size}","image":{ref_images}}'></textarea>
+        </label>
+        <label class="fld">
+          <span>从响应里取图片的路径</span>
+          <input id="cfgResultPath" spellcheck="false" placeholder="data.0.b64_json">
+        </label>
+      </div>
+      <label class="fld">
+        <span>跨域</span>
+        <span class="proxy-row">
+          <label class="chk"><input type="checkbox" id="cfgProxy"> 通过本机代理转发</label>
+          <button class="sm ghost" type="button" id="cfgProxyPing">检测代理</button>
+        </span>
+      </label>
+      <p class="set-note" id="proxyNote">服务商不允许浏览器跨域时才需要。先运行 <code>python proxy.py</code>，默认监听 <code>127.0.0.1:8787</code>，只转发、不存储密钥。</p>
+      <p class="set-note">纯前端版里密钥只保存在当前浏览器的 <code>localStorage</code>，不会上传到服务器；公共电脑用完请点「清除密钥」。</p>
+      <p class="set-msg" id="cfgMsg" aria-live="polite"></p>
+    </div>
+    <footer>
+      <button class="tbtn" id="cfgClear">清除密钥</button>
+      <span class="sp"></span>
+      <button class="tbtn" id="cfgTest">测试连接</button>
+      <button class="primary sm" id="btnSaveCfg">保存</button>
+    </footer>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<!-- 纯前端版提示：说明数据只在本机浏览器，不经过服务器 -->
+<div class="static-note" id="staticNote" hidden>
+  纯前端模式 · 图片与配置只保存在这台电脑的浏览器里 · 首次抠图会加载约 16MB 模型
+</div>
+
+<!-- 素材库选择器：点开一格，弹出整片卡片墙 -->
+<div class="picker" id="picker">
+  <div class="picker-box">
+    <header class="picker-head">
+      <div>
+        <b id="pickTitle">选择机位</b>
+        <small id="pickSub">点一张卡片即可套用</small>
+      </div>
+      <div class="picker-act">
+        <button class="mini" id="pickUpload">上传自己的</button>
+        <button class="mini" id="pickClear">清除此项</button>
+        <button class="picker-x" id="pickClose" aria-label="关闭">×</button>
+      </div>
+    </header>
+    <div class="picker-tabs" id="pickTabs"></div>
+    <div class="picker-grid" id="pickGrid"></div>
+  </div>
+</div>
+
+<script>window.LAIYANG_ASSET_BASE = "assets/";</script>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>

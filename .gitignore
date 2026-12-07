@@ -12,6 +12,11 @@ laiyang/tests/__pycache__/
 dist/
 laiyang-static.zip
 
+# 纯前端源码的依赖与自动构建产物
+frontend/node_modules/
+frontend/dist/
+laiyang-frontend-source.zip
+
 # 私有资料：聊天记录、会话快照、交付清单，不进远端仓库
 reference/
 .dumate/
@@ -31,5 +36,3 @@ _*.js
 _*.png
 .tmp-shot/
 node_modules/
-package.json
-package-lock.json

@@ -6,6 +6,9 @@
 
 **当前主交付是纯静态前端**：构建后不需要 Python 服务，上传、抠图、合成、出图、图集缓存和 ZIP 导出都在浏览器完成。生图 API Key 由使用者自己填写，只保存在当前浏览器的 `localStorage`。`server.py` 保留为源码调试兼容层，不参与静态包运行。
 
+**给百度搭子自动构建的源码目录是 `frontend/`**：`package.json`、`index.html`、`src/`、
+`public/assets/`、`public/vendor/` 都在里面，`npm run build` 输出 `frontend/dist/`。
+
 ![来样工作台](docs/screenshots/workbench.png)
 
 *纸本工作台：左侧填单，中间参考编排，右侧叙事与发样。*
@@ -45,6 +48,25 @@
 | 从十三行来样加工到今天的商品照 | 服务商、地址、Key、模型都在本机配置 |
 
 ## 快速开始（纯静态）
+
+源码工程：
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+或构建：
+
+```bash
+cd frontend
+npm run build
+```
+
+构建产物在 `frontend/dist/`。GitHub Pages 工作流现在直接构建 `frontend/`，不再依赖 Python。
+
+如果只需要已构建包：
 
 ```bash
 cd laiyang

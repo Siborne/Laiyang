@@ -27,7 +27,7 @@
 | 格式化 | 未配置 |
 | 构建 | `cd laiyang && python tools/build_static.py` → `dist/` + `laiyang-static.zip`；实测 25.72MB |
 | 生成 / 迁移 | 无数据库、无迁移。素材库预设图由 `laiyang/tools/gen_presets.py` 调用 Seedream 生成 |
-| 入口与核心目录 | 静态入口 `laiyang/web/client-core.js` + `web/app.js`；构建 `laiyang/tools/build_static.py`；浏览器抠图 `web/vendor/`；源码调试 `laiyang/server.py` / `pipeline.py` / `figures.py` / `providers.py`；`proxy.py` 可选转发；`laiyang/tests/` 测试；`dist/` 与 `laiyang-static.zip` 为构建产物，已忽略提交 |
+| 入口与核心目录 | **自动构建源码 `frontend/`**（Vite：`package.json`、`index.html`、`src/`、`public/assets/`、`public/vendor/`）；已构建包 `dist/`；浏览器抠图 `laiyang/web/vendor/` 与 `frontend/public/vendor/`；源码调试 `laiyang/server.py` / `pipeline.py` / `figures.py` / `providers.py`；`proxy.py` 可选转发；`laiyang/tests/` 测试 |
 | 代码风格 | Python 4 空格缩进、中文注释；前端原生 DOM、CSS 变量、无框架；静态运行时不依赖服务端 |
 | 禁止事项 | 不提交 `config.json` 里的密钥；不删除 `reference/`；不把 mock 结果说成真实模型生成；未验证不说「已完成」；不改 `reference/read-image-snapshots` 里的原始快照 |
 
