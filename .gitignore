@@ -8,6 +8,10 @@ laiyang/__pycache__/
 laiyang/tests/__pycache__/
 *.pyc
 
+# 纯静态构建产物：由 laiyang/tools/build_static.py 重新生成
+dist/
+laiyang-static.zip
+
 # 私有资料：聊天记录、会话快照、交付清单，不进远端仓库
 reference/
 .dumate/

@@ -27,7 +27,9 @@ import urllib.parse
 import urllib.request
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-CONFIG_PATH = os.path.join(ROOT, "config.json")
+# 容器 / 托管环境下可用环境变量把 config.json 指到持久卷，这样网页「设置」里填的 Key
+# 重启后仍在，同时不会被打进镜像或提交进仓库。本地不设变量时行为与原来一致。
+CONFIG_PATH = os.environ.get("LAIYANG_CONFIG") or os.path.join(ROOT, "config.json")
 PROXY_URL = os.environ.get("LAIYANG_PROXY_URL") or "http://127.0.0.1:8787/api/proxy"
 
 # Cloudflare / WAF 会把 urllib 默认 UA 识别成脚本请求，部分中转站直接返回
@@ -258,6 +260,8 @@ class OpenAICompatProvider(Provider):
         body = {"model": model, "prompt": prompt, "n": 1, "size": size}
         if negative:
             body["negative_prompt"] = negative
+        if self.cfg.get("quality"):
+            body["quality"] = self.cfg["quality"]
         if self.cfg.get("response_format"):
             body["response_format"] = self.cfg["response_format"]
         url, extra = self._endpoint(base + "/images/generations")
@@ -289,6 +293,8 @@ class OpenAICompatProvider(Provider):
         field("prompt", prompt)
         field("n", "1")
         field("size", size)
+        if self.cfg.get("quality"):
+            field("quality", self.cfg["quality"])
         if self.cfg.get("response_format"):
             field("response_format", self.cfg["response_format"])
         for i, r in enumerate(refs):

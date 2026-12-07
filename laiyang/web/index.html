@@ -23,7 +23,9 @@
     <a href="#" data-view="history">三百年</a>
   </nav>
   <div class="top-right">
-    <span class="pill"><span class="dot" id="dot"></span><span id="provPill">离线演示</span></span>
+    <button class="pill" id="provPillBox" type="button" title="生图服务设置">
+      <span class="dot" id="dot"></span><span id="provPill">离线演示</span>
+    </button>
     <button class="icon-btn" id="btnSet" title="设置" aria-label="设置">⚙</button>
     <a class="icon-btn gh-btn" href="https://github.com/Siborne/Laiyang"
        target="_blank" rel="noopener noreferrer" title="GitHub 仓库" aria-label="GitHub 仓库">
@@ -287,6 +289,7 @@
         <span id="lbMeta">—</span>
       </div>
       <div class="lb-act">
+        <button class="tbtn" id="lbDelete">删除这一组</button>
         <button class="tbtn" id="lbZip">整组下载 ZIP</button>
         <button class="lb-x" id="lbClose" aria-label="关闭">×</button>
       </div>
@@ -504,7 +507,7 @@
         </span>
       </label>
       <p class="set-note" id="proxyNote">服务商不允许浏览器跨域时才需要。先运行 <code>python proxy.py</code>，默认监听 <code>127.0.0.1:8787</code>，只转发、不存储密钥。</p>
-      <p class="set-note">密钥只写到本机 <code>laiyang/config.json</code>，不会上传到任何服务器。公共电脑用完请点「清除密钥」。</p>
+      <p class="set-note">纯前端版里密钥只保存在当前浏览器的 <code>localStorage</code>，不会上传到服务器；公共电脑用完请点「清除密钥」。</p>
       <p class="set-msg" id="cfgMsg" aria-live="polite"></p>
     </div>
     <footer>
@@ -517,6 +520,11 @@
 </div>
 
 <div class="toast" id="toast"></div>
+
+<!-- 纯前端版提示：说明数据只在本机浏览器，不经过服务器 -->
+<div class="static-note" id="staticNote" hidden>
+  纯前端模式 · 图片与配置只保存在这台电脑的浏览器里 · 首次抠图会加载约 16MB 模型
+</div>
 
 <!-- 素材库选择器：点开一格，弹出整片卡片墙 -->
 <div class="picker" id="picker">

@@ -10,12 +10,13 @@
 | 项目目标 | 上传一到多张商品照、勾选卖点，自由编排机位 / 光位 / 构图等节点，输出一套按电商构图排好序的商品图；商品主体与所有参考图一起送进生图模型 |
 | 参赛信息 | 广州华商学院「百度搭子杯」AI 应用创新大赛，赛道二「数字创意与视觉设计类」；个人参赛，限 1 赛道 1 作品 |
 | 截止时间 | 2026-12-11；2026-12-03 开工，当前为 12/07，剩余 4 天 |
-| 技术栈 / 运行时 | Python 3.13（标准库 `http.server`）+ Pillow + NumPy；前端为原生 HTML/CSS/JS，无构建 |
-| 包管理器 | pip；依赖清单在 `laiyang/requirements.txt` |
-| 安装依赖 | `cd laiyang && python -m pip install -r requirements.txt` |
-| 可选依赖 | `python -m pip install rembg onnxruntime`；默认不启用（首次会下载约 1GB 模型），设 `LAIYANG_REMBG=1` 才走 rembg |
-| 本地开发 | `cd laiyang`，再 `python server.py`；默认 `http://127.0.0.1:8899/` |
-| 换端口 | `$env:LAIYANG_PORT=8901; python server.py`（PowerShell） |
+| 技术栈 / 运行时 | **主交付：纯静态浏览器端**，原生 HTML/CSS/JS + Canvas + `onnxruntime-web@1.19.2` + U²-Netp + IndexedDB；源码调试仍保留 Python 3.13 + Pillow + NumPy |
+| 包管理器 | 构建用 pip；静态包本身无 npm / 无 Node 运行时依赖 |
+| 安装依赖 | `cd laiyang && python -m pip install pillow numpy`（源码服务再装 `requirements.txt`） |
+| 可选依赖 | 静态版不需要 rembg；浏览器抠图已在 `web/vendor/` 内置 U²-Netp（4.4MB）和 ORT wasm（11MB） |
+| 本地开发（静态） | `cd laiyang && python tools/build_static.py`，再 `cd ../dist && python -m http.server 8000` |
+| 本地开发（源码） | `cd laiyang && python server.py`；默认 `http://127.0.0.1:8899/`，仅调试用 |
+| 换端口 | 静态：`python -m http.server 8001`；源码：`$env:LAIYANG_PORT=8901; python server.py` |
 | 本机代理（可选） | 仓库根目录 `python proxy.py`；默认 `127.0.0.1:8787`，仅转发、不落盘 |
 | 类型检查 | 未配置 |
 | 单元测试（全部） | `cd laiyang && python -m unittest discover -s tests -v`（40 个用例） |
@@ -24,16 +25,16 @@
 | Lint（单文件） | 未配置 |
 | Lint（全部） | 未配置 |
 | 格式化 | 未配置 |
-| 构建 | 未配置（静态页面，无构建步骤） |
+| 构建 | `cd laiyang && python tools/build_static.py` → `dist/` + `laiyang-static.zip`；实测 25.72MB |
 | 生成 / 迁移 | 无数据库、无迁移。素材库预设图由 `laiyang/tools/gen_presets.py` 调用 Seedream 生成 |
-| 入口与核心目录 | `laiyang/server.py` 本地服务与接口；`laiyang/pipeline.py` 场景库/背景库/抠像/合成/保真校验；`laiyang/figures.py` 构图/画幅/光位/机位/叙事；`laiyang/providers.py` 可插拔生图后端；`proxy.py` 根目录可选本机转发代理（单文件、仅标准库）；`laiyang/tools/gen_presets.py` 预设图生成；`laiyang/web/` 前端（index.html + app.js + style.css）；`laiyang/tests/` 测试；`laiyang/out/` 出图；`laiyang/orders/` 来样单存档 |
-| 代码风格 | Python 4 空格缩进、中文注释、类型标注很少；前端原生 DOM、CSS 变量、无框架；沿用现有写法 |
+| 入口与核心目录 | 静态入口 `laiyang/web/client-core.js` + `web/app.js`；构建 `laiyang/tools/build_static.py`；浏览器抠图 `web/vendor/`；源码调试 `laiyang/server.py` / `pipeline.py` / `figures.py` / `providers.py`；`proxy.py` 可选转发；`laiyang/tests/` 测试；`dist/` 与 `laiyang-static.zip` 为构建产物，已忽略提交 |
+| 代码风格 | Python 4 空格缩进、中文注释；前端原生 DOM、CSS 变量、无框架；静态运行时不依赖服务端 |
 | 禁止事项 | 不提交 `config.json` 里的密钥；不删除 `reference/`；不把 mock 结果说成真实模型生成；未验证不说「已完成」；不改 `reference/read-image-snapshots` 里的原始快照 |
 
 固定验证顺序：
 
 ```text
-改代码 -> python -m py_compile 相关 .py -> 启动服务实测接口 -> 截图/目视检查 -> 再谈完成
+改代码 -> node --check 前端 JS -> python -m py_compile 相关 .py -> 构建 dist -> 静态服务器实测 -> 截图/目视检查 -> 再谈完成
 ```
 
 当前有 40 个 unittest 用例，没有 lint。新增行为应补最小可运行测试。
@@ -52,7 +53,7 @@
 - `.image_gen/laiyang-subjects/`：5 张 1024×1024 白底示意主体，RGB；已通过白底快通道转成 RGBA，存于 `laiyang/assets/subjects/`。
 - `laiyang/assets/subjects/subj-*.png`：5 个品类的 RGBA 主体资产，可直接发样。
 - `laiyang/assets/presets/`：素材库预设图。`camera-{品类}-*` 15 视角 × 5 品类、`light-{品类}-*` 16 光位 × 5 品类、`slot-{品类}-*` 8 构图 × 5 品类，另有 `bg-*` 16 张、`motif-*` 8 张与无品类前缀的通用兜底图；全部由 Seedream 生成的真实摄影图，不是手绘示意图。
-- `object-extraction-result/4ba08ef29e2d4072b105de5aa23db192.png`：真实 RGBA 白瓷杯（来自聊天记录快照）。
+- `object-extraction-result/`：当前工作区里原白瓷杯快照已被用户删除；工程不依赖该文件，主体改用 `laiyang/assets/subjects/`。
 - `reference/read-image-snapshots/`：聊天记录图片快照，含 33 张，部分为 RGB 截图。
 - `reference/opencode.db`：百度搭子聊天记录数据库（SQLite）。
 - `.dumate/`：会话输入与交付清单。
@@ -67,7 +68,7 @@
 - 真实画幅：1:1 输出 1024×1024，3:4 输出 960×1280，16:9 输出 1280×720，详情长图 750×1000。
 - 机位 15 种（水平环绕 / 俯仰 / 距离 / 陈列四组）、光位 16 种（光位 8 + 灯色 8）、背景 16 组、叙事 5 种，均进入 prompt 与合成参数。
 - 商品预设每品类 7 个（含原来的演示主体），共 35 个透明 PNG 资产；`subject_library()` 按 `SUBJECT_LABELS` 声明顺序返回，品类默认主体与机位 / 构图白模保持一致（服饰默认连衣裙，不是托特包）。
-- 出图模式不再由用户手选：有主体/参考图走 `i2i`，无图走 `t2i`，mock 与「单张重出勾像素锁定」走 `lock`。
+- 出图模式不再由用户手选：有主体/参考图走 `i2i`，无图走 `t2i`；静态版 mock 只做浏览器内本地合成，源码版 mock 与「单张重出勾像素锁定」走 `lock`。
 - 素材库首屏（`#view-library`）：**一级菜单是素材类型**（商品 / 机位 / 光位 / 背景 / 纹样 / 构图），品类是二级筛选（商品为「全部 + 5 品类」，机位 / 光位 / 构图只列具体品类）；点卡片直接套用并进工作台。工作台内 `/api/state.library` 提供同样的数据，点一格弹出卡片墙选择，支持上传替换。
 - 机位 / 光位 / 构图的预设图**按品类各生成一套**：文件名 `camera-{品类}-{key}.png`、`light-{品类}-{key}.png`、`slot-{品类}-{key}.png`，后端 `_cat_preset_rel()` / `pipeline.catalog()` 按品类取图，缺图才退回 `camera-{key}.png` 这类通用图。新增品类或新增视角时，必须同时补该类白模图，不要复用杯子。
 - 工作台节点 = 当前真实生效的参考，左侧面板是唯一数据源（`syncNodes()`）：选了机位 / 光位 / 背景 / 纹样才生成对应节点，取消选择节点立即消失，删节点等于取消该选项并清空左侧槽位。构图是多选，勾几个就生成几个 `n-slot-{key}` 节点，节点体显示该品类的预设构图图；再点一次取消勾选。
@@ -89,7 +90,7 @@
 - provider 层支持 `ark`（Seedream 文生图 + 多参考图生图）、`openai_compat`（generations + edits multipart）、`gemini`（inlineData 多图）、`custom`（设置页三协议：`openai` / `ark` / `raw`）。`comfyui` / `template` 仍在 `REGISTRY` 里兼容历史配置，但设置页不再暴露。
 - provider 的 HTTP 请求统一走 `providers.http_headers()`，带浏览器 UA / Accept / Accept-Language。中转站被 Cloudflare 判成脚本时常见 `HTTP 403 / error code: 1010`；不要再退回 urllib 默认 UA。OpenAI 兼容的 edits 必须带 `size` 字段。
 - 工作台右栏不再放服务商下拉框；只读显示当前后端名称，「设置」是唯一切换入口。`S.provider` 由 `/api/providers` 的 `default` 注入，保存设置后重新拉取。
-- **API 一律由使用者自己提供**：设置页填地址 / 密钥 / 模型，密钥只落本机 `laiyang/config.json`，仓库与预设图脚本都不带凭证。`custom` + `raw` 的模板占位符 `{prompt}` / `{negative}` 按 JSON 字符串转义，`{ref_images}` 替换为 data URL 数组，拼完不是合法 JSON 会在本地直接报错。
+- **API 一律由使用者自己提供**：设置页填地址 / 密钥 / 模型；纯静态版密钥只落当前浏览器 `localStorage`，源码版才落本机 `laiyang/config.json`，仓库与预设图脚本都不带凭证。`custom` + `raw` 的模板占位符 `{prompt}` / `{negative}` 按 JSON 字符串转义，`{ref_images}` 替换为 data URL 数组，拼完不是合法 JSON 会在本地直接报错。
 - **业务事实（别再写错）**：真实后端下 `mode = i2i`，`refs_used` 包含 `subject`，商品主体**会进入生成模型**，模型返回整图，不做回贴合成。「商品主体像素不进入生成模型」是早期错误说法，已从 meta、三百年页和本文档删除。只有 mock 与手动勾「像素锁定」才走 `pipeline.compose()` 图层合成，那是离线演示与修复手段，不是主路径。
 - **商品主体支持多张**（`subjects` / `subject_paths`）：左侧「01 商品主体」是多图列表，每行一张、可单独删除；「上传照片」支持多选，「从素材库选择」点一下加入、再点一下移除。第 1 张是主商品，其余按同一商品的「其他角度 / 细节」处理，全部以 `subject` 角色送进模型，保证器型与纹样一致。旧的 `subject_path` / `product_path` 仍然兼容（`server._subject_paths()` 去重保序）。
 - 早期的「参考图节点」（`extra_refs`）已并入商品主体：画布不再有独立的参考图节点，用户自己的图直接加进主体组，少一层概念。
@@ -113,6 +114,12 @@
 - 来样单存档：`laiyang/orders/*.json` 仍按单保存（图集按它分组）；前端不再有独立的「来样单」页。
 - 卖点支持品类预设 chip 与**直接输入自定义卖点**；不做强制诚信校验、不拦截发样。自定义卖点与预设共用 `S.sp`，渲染时接在预设后面，删除后即从列表消失。
 - 视觉系统为「纸本档案」：纸底 / 内容面 / 画布三层暖色，侧栏改为账册式细线分组，红色只保留给主按钮与关键选中态；顶栏右上角有 GitHub 仓库入口。主题变量集中在 `web/style.css :root`。
+- **纯静态版已成立**：`build_static.py` 把 `data.json`、全部预设 / 主体 WebP、历史 jpg 和 `vendor/` 打进 `dist/`；`client-core.js` 在浏览器内实现 `/api/*`，页面不需要 Python 后端。
+- 静态版抠图是真实浏览器推理：首次上传延迟加载 `vendor/ort.min.js`、`ort-wasm-simd-threaded.mjs/.wasm` 与 `vendor/u2netp.onnx`，固定单线程；推理失败回退白底快通道。
+- 静态版出图：默认 `mock` 只做 Canvas 本地拼图并明确标注「未调用真实模型」；填好 provider 后，按 `itemRefs()` 把主体 / 构图 / 机位 / 光位 / 背景 / 纹样一起送模型，有图走 i2i、无图走 t2i。
+- 静态版存储：配置进 `localStorage`，订单与图片进 IndexedDB（`laiyang.static.v1` / `orders`）；刷新后图集仍在，正在跑的任务不保证恢复。
+- 静态版 ZIP：`client-core.exportZip()` 用浏览器生成 store-only ZIP；支持整组查看 / 单张放大下载 / 删除当前浏览器组记录。
+- 已用真实 Chromium 在 `127.0.0.1:8002` 静态服务实测：素材 WebP 加载、上传 U²-Net 抠图、6 张 mock 出图、IndexedDB 刷新恢复、ZIP 生成全部通过，Console 零错误。
 
 - 移动端 390 宽：无横向滚动，顺序为「填单 → 画布」，发样按钮固定底栏。
 - 40 个 unittest：合成越界、无 alpha 拒绝、回贴一致性、5×8 全构图、自定义卖点不被拦截、接口重出/导出、自动路由与多参考图、素材库预设图完整性、每品类 ≥6 商品、配置接口不泄露密钥、`/api/img` 不暴露聊天记录与密钥、后台任务进度与全失败报错、批量多 SKU、空 SKU 拒绝、逐 SKU 覆盖、用户参考图进入模型并写入存档、custom 三协议请求格式、raw 模板转义与非法 JSON 拦截、参考图固定职责顺序（`test_refs_follow_fixed_role_order`，画布不参与排序）、预设图带原始宽高（`test_presets_expose_pixel_size`）、逐构图画幅覆盖（`test_per_slot_ratio_overrides_global`）、本机代理白名单与来源校验。
@@ -121,16 +128,18 @@
 
 - 真实 API 已跑通火山方舟 Seedream（文生图 / 多参考图生图），但 `openai_compat`、`gemini`、`custom` 仍未对真实第三方端点验证；`custom` 三种协议只用本地假服务器验证过请求格式。
 - 图生图结果只做「主色相似 + 需人工核对」的粗筛，不承诺像素级保真；这是架构上的取舍，不是 bug。
-- 抠像默认走「白底快通道」，只适合白底商品照；复杂背景需显式 `LAIYANG_REMBG=1`（首次下载约 1GB 模型）。
+- 静态版抠像走 U²-Netp；模型或 wasm 加载失败才回退白底快通道。
 - 未在百度搭子/秒哒托管，没有可访问作品链接。
 - 未录 90 秒演示视频，未准备封面图、300 字描述与正式提交材料。
-- 无 CI、无 lint。
+- 已有 GitHub Pages 构建工作流；无 lint。
 
 ### 1.3 已验证与未验证
 
 已验证（2026-12-07）：
 
-- `py_compile` 对 `server.py`、`pipeline.py`、`figures.py`、`providers.py` 通过；`node --check app.js` 通过。
+- `node --check` 对 `app.js` / `client-core.js` 通过；`py_compile` 对 `server.py`、`pipeline.py`、`figures.py`、`providers.py`、`tools/build_static.py` 通过。
+- 静态构建：`dist/` + `laiyang-static.zip` 生成成功，ZIP 25.72MB，`zipfile.testzip() === None`。
+- 静态浏览器冒烟：`view-library` 首屏 35 张商品卡；工作台 11 个节点；上传 `subj-ceramic-cup.png` 后主体数从 1 变 2，图片为 data URL；mock 发样 6 张；IndexedDB 有 1 单 6 图；刷新后工作台主体恢复、图集有 1 组；ZIP 生成 1.6MB、控制台零错误。
 - 5 品类 × 8 构图 = 40 张合成实测：全部 `max_pixel_diff=0`、`verdict=可上架`、无越界。
 - 火山方舟 Seedream 真实出图：单张约 12–16 秒，2 张一套 30–32 秒；商品器型、纹样、釉色保持一致，背景服从所选背景库与叙事。
 - 素材库预设图全部由 Seedream 生成并人工目视检查：15 机位 × 5 品类、16 光位 × 5 品类、8 构图 × 5 品类、16 背景、8 纹样、35 个品类商品；无文字标注、无拼图分格。
@@ -144,7 +153,7 @@
 未验证：
 
 - `openai_compat` / `gemini` / `custom` 后端的真实第三方端点。
-- 非白底复杂背景商品照的抠像效果。
+- 非白底复杂背景商品照的 U²-Netp 抠像效果（静态版尚未做人工目检）。
 - 平台托管后的公网访问与演示视频。
 
 ## 2. 聊天记录定位
@@ -178,8 +187,8 @@
 
 1. 先读 `来样_Laiyang_产品PRD.md` 和 `华商AI大赛作品策划.md`，再读代码。
 2. 解压骨架到临时目录或仓库子目录，确认 `laiyang/` 存在。
-3. 运行 `python -m py_compile laiyang\server.py laiyang\providers.py laiyang\pipeline.py`。
-4. 启动服务，实测 `GET /api/state`、`POST /api/order`，不要只看页面截图。
+3. 静态版先跑 `node --check laiyang/web/app.js laiyang/web/client-core.js`，再 `python laiyang/tools/build_static.py`。
+4. 用 `python -m http.server` 打开 `dist/`，实测素材加载、上传抠图、出图、IndexedDB、ZIP；源码接口只在调试 `server.py` 时测试。
 5. 明确这次改动的成功标准。示例：
    - 「修复 macro 崩溃」= 用真实 RGBA 主体跑四场景，全部返回 `ok=true`，无异常。
    - 「修复白底方块」= 主体必须带 alpha；输出图中主体外接矩形以外不出现原图白底。
@@ -194,7 +203,7 @@
 - 不把 5 张 RGB 示意主体直接改成「已抠像」；要么补 alpha，要么明确标注「示意素材，未抠像」。
 - 替换素材时同步改 `DEMO_PRODUCT`、`CATEGORIES`、前端默认文案，避免路径和名称对不上。
 - 修 `verify` 时保留「像素回贴一致性」这个指标，但不要把硬编码的 `iou` 继续当真实轮廓指标。
-- 新增依赖前先说明理由；当前项目刻意保持零 Web 框架、零构建。
+- 新增依赖前先说明理由；静态版刻意保持零 Web 框架，构建只做资源转换，不引入 Vite / Vue 运行时。
 
 ## 5. 完成定义
 
@@ -202,7 +211,7 @@
 
 1. 代码符合任务要求。
 2. 相关 Python 文件 `py_compile` 通过；前端 JS `node --check` 通过。
-3. 启动服务后，相关接口实测通过，结果可复现。
+3. 静态构建成功、浏览器静态服务器实测通过，结果可复现。
 4. 出图结果目视检查通过：主体无白底、无越界、无异常色块。
 5. 交接写清楚：做了什么、验证了什么、没验证什么、还有什么风险。
 
@@ -266,12 +275,12 @@
 
 剩余按顺序：
 
-1. **真实 provider 端点**：至少抽测一条 `openai_compat` / `gemini` / `custom` 真实端点，记录模型名、错误与跨域表现。
-2. **复杂背景抠像**：显式开启 `LAIYANG_REMBG=1` 验证 3–5 张非白底商品照；若模型下载不可接受，改为「上传即裁切 + 手动框选」的降级方案。
-3. **素材库继续扩**：机位、光位、背景都还能加；新增时改 `figures.py` / `pipeline.BACKGROUNDS` 与 `tools/gen_presets.py`，三处必须同步。
-4. **批量 SKU 前端（F11，可选）**：后端 `/api/batch` 已存在；前端页面暂不恢复，避免分散主流程。
-5. **交付材料**：托管到百度搭子/秒哒拿可访问链接；录 90 秒演示；准备 300 字描述、≥1080×720 封面、个人信息；正式提交。
-6. **工程化（有余力）**：加 CI 跑 unittest、补 lint。
+1. **静态真实 provider 端点**：至少抽测一条 `openai_compat` / `gemini` / `custom` 在浏览器里的真实请求，记录模型名、CORS 与错误。
+2. **静态抠图目检**：用 3–5 张非白底商品照检查 U²-Netp 边缘、发丝 / 透明材质和半透明区域。
+3. **静态验收补测**：移动端 390 宽、设置保存 / 清除 Key、结果图 URL 走代理下载。
+4. **素材库继续扩**：机位、光位、背景都还能加；新增时改 `figures.py` / `pipeline.BACKGROUNDS` 与 `tools/gen_presets.py`，三处必须同步。
+5. **交付材料**：托管到百度搭子 / 秒哒或 GitHub Pages 拿可访问链接；录 90 秒演示；准备 300 字描述、≥1080×720 封面、个人信息；正式提交。
+6. **框架化（可选，不阻塞交付）**：若后续转 Vue 3 + Vite + TypeScript，按 `docs/前端接口清单.md` 替换 `client-core.js` 的适配层，保留现有页面和产物验证。
 
 ## 11. 指令冲突时的优先级
 
@@ -286,7 +295,7 @@
 - [ ] 开工前说明了假设和成功标准。
 - [ ] diff 里只有与任务相关的改动。
 - [ ] 新增行为有最小验证；bug 修复有复现步骤。
-- [ ] `py_compile`、相关接口实测已运行，结果已记录。
+- [ ] `node --check` / `py_compile`、静态构建与浏览器实测已运行，结果已记录。
 - [ ] 没有留下失效的 import、变量、路径或旧素材引用。
 - [ ] 没有调试输出、临时文件、密钥和敏感信息。
 - [ ] 相关文档、命令和配置已同步。

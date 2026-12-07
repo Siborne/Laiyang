@@ -1267,7 +1267,10 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    port = int(os.environ.get("LAIYANG_PORT", 8899))
-    print("来样 LAIYANG 服务已启动： http://127.0.0.1:%d/" % port)
+    # 本地默认只听 127.0.0.1；容器 / 托管平台要求监听 0.0.0.0 并用平台注入的 PORT。
+    host = os.environ.get("LAIYANG_HOST") or "127.0.0.1"
+    port = int(os.environ.get("LAIYANG_PORT") or os.environ.get("PORT") or 8899)
+    print("来样 LAIYANG 服务已启动： http://%s:%d/" % (host, port))
     print("provider:", prov_mod.list_providers())
-    ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+    print("config:", prov_mod.CONFIG_PATH)
+    ThreadingHTTPServer((host, port), Handler).serve_forever()

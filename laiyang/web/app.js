@@ -4,6 +4,8 @@
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const api = async (path, body, method = 'GET') => {
+  // 纯前端构建会注入 window.LAIYANG_CLIENT；源码模式仍走本地 Python 服务。
+  if (window.LAIYANG_CLIENT?.api) return window.LAIYANG_CLIENT.api(path, body, method);
   const opt = { method, headers: {} };
   if (body !== undefined) {
     opt.headers['Content-Type'] = 'application/json';
@@ -94,7 +96,12 @@ function subjectList() {
   });
 }
 const ratioOf = it => it.size[0] + '×' + it.size[1];
-const imgUrl = rel => '/api/img?p=' + encodeURIComponent(rel);
+const imgUrl = rel => {
+  if (!rel) return '';
+  if (/^(data:|blob:|https?:)/.test(rel)) return rel;
+  if (window.LAIYANG_CLIENT?.assetUrl) return window.LAIYANG_CLIENT.assetUrl(rel);
+  return '/api/img?p=' + encodeURIComponent(rel);
+};
 
 function toast(msg, kind = '') {
   const el = $('#toast');
@@ -120,6 +127,10 @@ async function boot() {
     $('#status').textContent = '无法连接本地服务：' + e.message;
     return;
   }
+  if (window.LAIYANG_CLIENT?.isStatic) {
+    const note = $('#staticNote');
+    if (note) note.hidden = false;
+  }
   S.slots = new Set(S.state.default_slots || []);
   S.provider = S.state.default_provider || 'mock';
   loadRailWidths();
@@ -133,6 +144,12 @@ async function boot() {
   bind();
   renderAll();
   restoreLastOrder();
+  // 纯前端版默认是离线演示；第一次进站就把「要真实出图需填 Key」说清楚。
+  if (window.LAIYANG_CLIENT?.isStatic && S.provider === 'mock' &&
+      !localStorage.getItem('laiyang.static.hint.v1')) {
+    localStorage.setItem('laiyang.static.hint.v1', '1');
+    setTimeout(() => toast('当前是离线演示：点右上角设置填入生图 API 才会真实出图', 'warn'), 800);
+  }
   // 有缓存就回到上次的视图，避免加载慢时把用户刚点开的工作台又切回素材库。
   setView(S.view || 'library');
 }
@@ -146,6 +163,13 @@ async function loadProviders() {
     $('#provName').textContent = cur
       ? cur.label + (cur.ready ? '' : '（未配置）') : '未配置';
     $('#provPill').textContent = cur ? cur.label : '未配置';
+    const pill = $('#provPillBox');
+    if (pill) {
+      pill.title = cur && cur.name === 'mock'
+        ? '当前是离线演示：点这里填入生图 API 才会真实出图' : '当前生图服务 · 点此修改';
+      pill.classList.toggle('mock', !!cur && cur.name === 'mock');
+      pill.style.cursor = 'pointer';
+    }
     $('#apiDot').className = 'dot' + (cur && cur.ready ? '' : ' warn');
     $('#provState').textContent = cur ? (cur.ready ? '已就绪' : '需要配置') : '未配置';
   } catch (_) {
@@ -405,7 +429,7 @@ function openPicker(kind) {
     $$('#pickTabs button').forEach(x => x.setAttribute('aria-pressed', x === b));
     paintPicker();
   });
-  $('#pickUpload').style.display = (kind === 'motif' || kind === 'slot' || kind === 'subject') ? 'none' : '';
+  $('#pickUpload').style.display = (kind === 'slot' || kind === 'subject') ? 'none' : '';
   $('#pickClear').style.display = (kind === 'subject' || kind === 'slot') ? 'none' : '';
   paintPicker();
   $('#picker').classList.add('on');
@@ -461,6 +485,11 @@ function paintPicker() {
       if ((S.subjects || []).some(x => x.rel === k)) {
         removeSubject(k);
       } else {
+        // 换品类时已清空主体组，但旧坐标还挂在 n-subject-0 上；
+        // 清掉这些位置，否则新主体会继承上一张卡片的位置。
+        if (!S.subjects.length) {
+          Object.keys(S.nodePos).filter(id => id.startsWith('n-subject-')).forEach(id => delete S.nodePos[id]);
+        }
         addSubject({ rel: k, label: preset.label, size: preset.size, alpha: preset.alpha });
       }
       renderCats(); renderSubject();
@@ -1290,11 +1319,19 @@ function undoWork() {
 }
 
 function saveLastOrder(r) {
-  try { localStorage.setItem(ORDER_KEY, JSON.stringify(r)); } catch (_) {}
+  // 图片本体可能很大，纯前端模式只记 id；完整记录在 IndexedDB 里。
+  try { localStorage.setItem(ORDER_KEY, JSON.stringify({ id: r?.id || '' })); } catch (_) {}
 }
 
 function loadLastOrder() {
-  try { return JSON.parse(localStorage.getItem(ORDER_KEY) || 'null'); } catch (_) { return null; }
+  try {
+    const saved = JSON.parse(localStorage.getItem(ORDER_KEY) || 'null');
+    if (!saved) return null;
+    if (saved.id && Array.isArray(S.orders)) {
+      return S.orders.find(o => o.id === saved.id) || null;
+    }
+    return saved;
+  } catch (_) { return null; }
 }
 
 /* ---------------- 出图 ---------------- */
@@ -1640,6 +1677,7 @@ function closeSet() {
   const lb = $('#setLightbox');
   lb.classList.remove('on');
   lb.setAttribute('aria-hidden', 'true');
+  lbOrderId = '';
   document.body.classList.remove('lb-open');
 }
 
@@ -1654,6 +1692,22 @@ async function downloadSetZip() {
     toast('已打包 ' + r.name);
   } catch (e) {
     toast('打包失败：' + e.message, 'err');
+  }
+}
+
+async function deleteSet() {
+  if (!lbOrderId) return;
+  const id = lbOrderId;
+  if (!confirm('删除这一组图？只删当前浏览器里的记录，不影响已下载的文件。')) return;
+  try {
+    await api('/api/order/delete', { id }, 'POST');
+    S.orders = (S.orders || []).filter(o => o.id !== id);
+    if (S.order?.id === id) S.order = null;
+    closeSet();
+    renderSets();
+    toast('已删除这一组');
+  } catch (e) {
+    toast('删除失败：' + e.message, 'err');
   }
 }
 
@@ -1705,12 +1759,23 @@ function openOrder(id) {
   S.slotRatio = (o.slot_ratios && typeof o.slot_ratios === 'object') ? { ...o.slot_ratios } : {};
   S.sp = new Set(o.selling_points || []);
   S.motif = o.motif_name || '';
+  S.motifPath = o.motif_path || '';
+  S.slotRefs = o.slot_refs || {};
+  S.cameraRefs = o.camera_refs || {};
+  S.lightRefs = o.light_refs || {};
+  S.bgRefs = o.bg_refs || {};
+  S.motifRefs = o.motif_refs || {};
+  S.bg = o.bg || S.bg;
+  S.userPrompt = o.user_prompt || '';
+  S.promptDraft = o.prompt_draft || {};
   S.light = o.light || 'natural';
   S.camera = o.camera || 'front';
   S.ratio = o.ratio || '1:1';
   S.narrative = o.narrative || 'standard';
   S.sku = o.sku || S.sku;
   $('#sku').value = S.sku;
+  $('#userPrompt').value = S.userPrompt;
+  $('#promptCount').textContent = S.userPrompt.length;
   renderCats(); renderSubject(); renderPoints(); renderSlots(); renderNarratives(); renderSelects(); renderMotifs();
   paintSummary();
   renderGallery(o);
@@ -1720,7 +1785,8 @@ function openOrder(id) {
 }
 
 /* ---------------- 设置 ---------------- */
-// 客户在这里自己填服务商、地址、密钥、模型名。密钥只写本机 config.json。
+// 客户在这里自己填服务商、地址、密钥、模型名。
+// 源码模式写本机 config.json；纯前端版由 client-core.js 写浏览器 localStorage。
 const PRESETS = [
   { id: 'ark', type: 'ark', label: '豆包 Seedream', desc: '火山方舟 · 文生图 + 图生图',
     base: 'https://ark.cn-beijing.volces.com/api/v3',
@@ -1797,6 +1863,14 @@ function setMsg(text, kind = '') {
   el.className = 'set-msg ' + kind;
 }
 
+function paintStaticHint() {
+  const note = $('#proxyNote');
+  if (!note || !window.LAIYANG_CLIENT?.isStatic) return;
+  note.innerHTML = '纯前端版直接由浏览器请求服务商；跨域时开启本机代理。' +
+    '抠图、合成、图集缓存都在浏览器内完成，没有后端。' +
+    '默认的「离线演示」只做本地拼图，要真实出图请在下方填入你自己的 API。';
+}
+
 async function openSettings() {
   try {
     setCfg = await api('/api/config');
@@ -1807,18 +1881,22 @@ async function openSettings() {
     || PRESETS.find(p => setCfg.providers?.[p.id])?.id || 'ark';
   paintProviders();
   applyPreset();
+  paintStaticHint();
   $('#modal').classList.add('on');
 }
 
 function collectProvider() {
   const p = PRESETS.find(x => x.id === setPid);
   const old = (setCfg?.providers || {})[setPid] || {};
+  // 设置接口返回的是脱敏配置：has_key 只是「已保存」标记，绝不能写回，
+  // 否则下次加载会以为有密钥而跳过 api_key。
   const item = Object.assign({}, old, {
     type: p.type,
     label: p.label,
     base_url: $('#cfgBase').value.trim(),
     model: $('#cfgModel').value.trim(),
   });
+  delete item.has_key;
   if (p.type === 'custom') {
     item.protocol = $('#cfgProto').value;
     if (item.protocol === 'raw') {
@@ -1832,7 +1910,6 @@ function collectProvider() {
       item.response_format = item.protocol === 'ark' ? 'url' : 'b64_json';
     }
   }
-  delete item.has_key;
   const key = $('#cfgKey').value.trim();
   if (key) item.api_key = key;
   item.proxy = $('#cfgProxy').checked;
@@ -1864,7 +1941,9 @@ async function saveSettings() {
   }
   try {
     await api('/api/config', { default: setPid, providers: { [setPid]: item } }, 'POST');
-    setMsg('已保存到本机 config.json', 'ok');
+    setMsg(window.LAIYANG_CLIENT
+      ? '已保存到当前浏览器（localStorage）'
+      : '已保存到本机 config.json', 'ok');
     toast('配置已保存');
     await loadProviders();
     setTimeout(() => $('#modal').classList.remove('on'), 600);
@@ -1917,7 +1996,9 @@ async function testConnection() {
 }
 
 async function clearKey() {
-  if (!confirm('清除这台机器上保存的密钥？')) return;
+  if (!confirm(window.LAIYANG_CLIENT
+    ? '清除当前浏览器保存的密钥？'
+    : '清除这台机器上保存的密钥？')) return;
   try {
     await api('/api/config', { providers: { [setPid]: { api_key: '' } } }, 'POST');
     if (setCfg?.providers?.[setPid]) setCfg.providers[setPid].has_key = false;
@@ -2102,6 +2183,7 @@ function bind() {
   on('#btnExport2', exportZip);
   on('#btnSet', openSettings);
   on('#btnSet2', openSettings);
+  on('#provPillBox', openSettings);
   on('#btnSaveCfg', saveSettings);
   on('#cfgTest', testConnection);
   on('#cfgProxyPing', checkProxy);
@@ -2213,6 +2295,7 @@ function bind() {
   on('#btnGoWork', () => setView('work'));
   on('#lbClose', closeSet);
   on('#lbZip', downloadSetZip);
+  on('#lbDelete', deleteSet);
   on('#zvClose', closeZoom);
   on('#zvPrev', () => stepZoom(-1));
   on('#zvNext', () => stepZoom(1));
@@ -2261,6 +2344,12 @@ function bind() {
       if (kind === 'camera') S.cameraRefs[S.camera] = r.rel;
       else if (kind === 'light') S.lightRefs[S.light] = r.rel;
       else if (kind === 'bg') S.bgRefs[S.bg] = r.rel;
+      else if (kind === 'motif') {
+        S.motifPath = r.rel;
+        S.motif = '自定义纹样';
+        S.motifConfirmed = false;
+        renderMotifs();
+      }
       closePicker();
       renderLibSlots(); renderNodes(); paintSummary();
       toast('已替换参考图');
