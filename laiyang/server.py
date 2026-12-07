@@ -33,7 +33,6 @@ import figures
 import pipeline
 import presets
 import providers as prov_mod
-import trust
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 WORK = os.path.dirname(ROOT)
@@ -604,8 +603,7 @@ def _start_job(handler, data):
                 _job_update(job_id, state="done", done=len(slots), label="完成",
                             result=result)
         except Exception as e:
-            _job_update(job_id, state="error", error=str(e),
-                        result={"audit": getattr(e, "audit", None)})
+            _job_update(job_id, state="error", error=str(e))
 
     threading.Thread(target=run, daemon=True).start()
     return {"id": job_id, "state": "running"}
@@ -656,23 +654,11 @@ def _start_batch(handler, data):
         base.pop("items", None)
         done = 0
 
-        def cat_points(key):
-            for c in pipeline.CATEGORIES:
-                if c["key"] == key:
-                    return c.get("points") or []
-            return []
-
         for sku, over in entries:
             payload = dict(base, sku=sku)
             for k in OVERRIDE_KEYS:
                 if k in over and over[k] not in (None, ""):
                     payload[k] = over[k]
-            # 只换了品类、没换卖点时，基础模板的卖点属于别的品类，
-            # 会被诚信校验判成「新增承诺」直接拦掉。这里换成新品类自己的卖点。
-            if over.get("category") and "selling_points" not in over:
-                pts = cat_points(over["category"])
-                if pts:
-                    payload["selling_points"] = pts[:2]
             per = len(payload.get("slots") or slots)
             label_of = sku
 
@@ -885,15 +871,6 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True, "path": fp, "rel": _rel_for(fp),
                                     "size": size, "url": _url_for(fp)})
 
-        if u.path == "/api/audit":
-            category = data.get("category") or "ceramic"
-            slots = data.get("slots") or figures.DEFAULT_SLOTS
-            allowed = next((c["points"] for c in pipeline.CATEGORIES if c["key"] == category), [])
-            return self._send(200, trust.audit(category, data.get("selling_points") or [], slots,
-                                               data.get("motif_name") or "",
-                                               data.get("user_prompt") or "",
-                                               allowed_points=allowed))
-
         if u.path == "/api/test":
             return self._handle_test(data)
 
@@ -930,10 +907,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 return self._send(200, self._run_order(data))
             except ValueError as e:
-                body = {"error": str(e)}
-                if getattr(e, "audit", None):
-                    body["audit"] = e.audit
-                return self._send(422 if getattr(e, "audit", None) else 400, body)
+                return self._send(400, {"error": str(e)})
             except Exception as e:
                 return self._send(500, {"error": str(e)})
 
@@ -1134,14 +1108,6 @@ class Handler(BaseHTTPRequestHandler):
         slot_ratios = data.get("slot_ratios") or {}
         slots = data.get("slots") or figures.DEFAULT_SLOTS
         bg = data.get("bg") or ""
-        allowed = next((c["points"] for c in pipeline.CATEGORIES if c["key"] == category), [])
-        audit = trust.audit(category, data.get("selling_points") or [], slots,
-                            data.get("motif_name") or "", data.get("user_prompt") or "",
-                            allowed_points=allowed)
-        if not audit["ok"]:
-            err = ValueError("诚信校验未通过，请先处理拦截项再发样。")
-            err.audit = audit
-            raise err
         order_id = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
         order_dir = os.path.join(OUT, order_id)
         os.makedirs(order_dir, exist_ok=True)
@@ -1211,11 +1177,10 @@ class Handler(BaseHTTPRequestHandler):
             "selling_points": data.get("selling_points") or [],
             "user_prompt": data.get("user_prompt") or "",
             "slots": slots, "items": items, "errors": errs,
-            "audit": audit,
         }
         _save_order(record)
         return {"ok": bool(items), "id": order_id,
-                "items": items, "errors": errs, "audit": audit,
+                "items": items, "errors": errs,
                 "record": record}
 
     def _handle_regenerate(self, data):

@@ -26,7 +26,7 @@
 | 格式化 | 未配置 |
 | 构建 | 未配置（静态页面，无构建步骤） |
 | 生成 / 迁移 | 无数据库、无迁移。素材库预设图由 `laiyang/tools/gen_presets.py` 调用 Seedream 生成 |
-| 入口与核心目录 | `laiyang/server.py` 本地服务与接口；`laiyang/pipeline.py` 场景库/背景库/抠像/合成/校验；`laiyang/figures.py` 构图/画幅/光位/机位/叙事；`laiyang/trust.py` 诚信校验；`laiyang/providers.py` 可插拔生图后端；`proxy.py` 根目录可选本机转发代理（单文件、仅标准库）；`laiyang/tools/gen_presets.py` 预设图生成；`laiyang/web/` 前端（index.html + app.js + style.css）；`laiyang/tests/` 测试；`laiyang/out/` 出图；`laiyang/orders/` 来样单存档 |
+| 入口与核心目录 | `laiyang/server.py` 本地服务与接口；`laiyang/pipeline.py` 场景库/背景库/抠像/合成/保真校验；`laiyang/figures.py` 构图/画幅/光位/机位/叙事；`laiyang/providers.py` 可插拔生图后端；`proxy.py` 根目录可选本机转发代理（单文件、仅标准库）；`laiyang/tools/gen_presets.py` 预设图生成；`laiyang/web/` 前端（index.html + app.js + style.css）；`laiyang/tests/` 测试；`laiyang/out/` 出图；`laiyang/orders/` 来样单存档 |
 | 代码风格 | Python 4 空格缩进、中文注释、类型标注很少；前端原生 DOM、CSS 变量、无框架；沿用现有写法 |
 | 禁止事项 | 不提交 `config.json` 里的密钥；不删除 `reference/`；不把 mock 结果说成真实模型生成；未验证不说「已完成」；不改 `reference/read-image-snapshots` 里的原始快照 |
 
@@ -36,7 +36,7 @@
 改代码 -> python -m py_compile 相关 .py -> 启动服务实测接口 -> 截图/目视检查 -> 再谈完成
 ```
 
-当前有 47 个 unittest 用例，没有 lint。新增行为应补最小可运行测试。
+当前有 40 个 unittest 用例，没有 lint。新增行为应补最小可运行测试。
 
 ## 1. 当前真实状态
 
@@ -108,11 +108,10 @@
 - 拖动时吸附：节点左/中/右、上/中/下六条参考边与其它节点边缘 / 中线、画布 `PAD_X`/`PAD_Y` 比对，6px 内吸附并显示红色虚线参考线（`#guideV` / `#guideH`）；无邻居可对齐时退到 8px 网格。吸附只移动当前拖动节点，不改其它节点坐标，松手即清除参考线。
 - 图集（`#view-gallery`）是唯一出图入口，右上角「图集 / 展开」切换：**图集**模式一次发样 = 一个正方形卡片，卡内 3 张缩略图错位堆叠 + 张数角标，点开是整组悬浮窗（`#setLightbox`，可整组 ZIP）；**展开**模式全部成品平铺（宽屏 6 列），点图先放大（`#imgZoom`），放大层里才有单张下载，支持 ←/→ 翻页、Esc 逐层退出。
 - 来样单存档：`laiyang/orders/*.json` 仍按单保存（图集按它分组）；前端不再有独立的「来样单」页。
-- 诚信校验：材质夸大、尺寸虚标、绝对化用语、新增卖点、纹样篡改五类；拦截项返回 422，前端显示原因与改法。
-- 卖点冲突检测：手作/收藏 vs 9.9 走量、礼赠 vs 自用、年份 vs 新茶、显瘦 vs 宽松。
+- 卖点支持品类预设 chip 与**直接输入自定义卖点**；不做强制诚信校验、不拦截发样。自定义卖点与预设共用 `S.sp`，渲染时接在预设后面，删除后即从列表消失。
 
-- 移动端 390 宽：无横向滚动，顺序为「填单 → 画布 → 校验」，发样按钮固定底栏。
-- 47 个 unittest：合成越界、无 alpha 拒绝、回贴一致性、5×8 全构图、诚信五类、冲突、接口 422/重出/导出、自动路由与多参考图、素材库预设图完整性、每品类 ≥6 商品、配置接口不泄露密钥、`/api/img` 不暴露聊天记录与密钥、后台任务进度与全失败报错、批量多 SKU、空 SKU 拒绝、逐 SKU 覆盖（含换品类自动换卖点）、用户参考图进入模型并写入存档、custom 三协议请求格式、raw 模板转义与非法 JSON 拦截、参考图固定职责顺序（`test_refs_follow_fixed_role_order`，画布不参与排序）、预设图带原始宽高（`test_presets_expose_pixel_size`）、逐构图画幅覆盖（`test_per_slot_ratio_overrides_global`）、本机代理白名单与来源校验。
+- 移动端 390 宽：无横向滚动，顺序为「填单 → 画布」，发样按钮固定底栏。
+- 40 个 unittest：合成越界、无 alpha 拒绝、回贴一致性、5×8 全构图、自定义卖点不被拦截、接口重出/导出、自动路由与多参考图、素材库预设图完整性、每品类 ≥6 商品、配置接口不泄露密钥、`/api/img` 不暴露聊天记录与密钥、后台任务进度与全失败报错、批量多 SKU、空 SKU 拒绝、逐 SKU 覆盖、用户参考图进入模型并写入存档、custom 三协议请求格式、raw 模板转义与非法 JSON 拦截、参考图固定职责顺序（`test_refs_follow_fixed_role_order`，画布不参与排序）、预设图带原始宽高（`test_presets_expose_pixel_size`）、逐构图画幅覆盖（`test_per_slot_ratio_overrides_global`）、本机代理白名单与来源校验。
 
 仍未成立或未验证：
 
@@ -127,7 +126,7 @@
 
 已验证（2026-12-04）：
 
-- `py_compile` 对 `server.py`、`pipeline.py`、`figures.py`、`trust.py`、`providers.py` 通过；`node --check app.js` 通过。
+- `py_compile` 对 `server.py`、`pipeline.py`、`figures.py`、`providers.py` 通过；`node --check app.js` 通过。
 - 5 品类 × 8 构图 = 40 张合成实测：全部 `max_pixel_diff=0`、`verdict=可上架`、无越界。
 - 火山方舟 Seedream 真实出图：单张约 12–16 秒，2 张一套 30–32 秒；商品器型、纹样、釉色保持一致，背景服从所选背景库与叙事。
 - 素材库预设图全部由 Seedream 生成并人工目视检查：15 机位 × 5 品类、16 光位 × 5 品类、8 构图 × 5 品类、16 背景、8 纹样、35 个品类商品；无文字标注、无拼图分格。

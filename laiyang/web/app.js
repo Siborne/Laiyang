@@ -194,7 +194,6 @@ function pickCategory(key, silent) {
   renderSlots();
   renderMotifs();
   paintSummary();
-  auditSoon();
 }
 
 function renderSubject() {
@@ -225,7 +224,6 @@ function removeSubject(rel) {
   renderSubject();
   paintSummary();
   renderNodes();
-  auditSoon();
   toast('已移除该主体');
 }
 
@@ -245,22 +243,33 @@ function addSubject(item) {
   renderSubject();
   paintSummary();
   renderNodes();
-  auditSoon();
 }
 
 /* ---------------- 卖点 ---------------- */
 function renderPoints() {
   const c = curCat();
-  const pts = c?.points || [];
+  const preset = c?.points || [];
+  // 自定义卖点直接存在 S.sp 里；渲染时接在品类预设后面，
+  // 这样输入后立刻变成可点的 chip，不需要另建一套数据。
+  const extra = [...S.sp].filter(p => !preset.includes(p));
+  const pts = [...preset, ...extra];
   $('#spChips').innerHTML = pts.map(p =>
     `<button class="chip sm" data-p="${esc(p)}" aria-pressed="${S.sp.has(p)}">${esc(p)}</button>`).join('');
   $$('#spChips .chip').forEach(b => b.onclick = () => {
     S.sp.has(b.dataset.p) ? S.sp.delete(b.dataset.p) : S.sp.add(b.dataset.p);
     renderPoints();
     paintSummary();
-    auditSoon();
   });
   $('#spCount').textContent = S.sp.size;
+}
+
+function addSellingPoint(raw) {
+  const value = String(raw || '').trim().replace(/\s+/g, ' ');
+  if (!value) return false;
+  S.sp.add(value.slice(0, 24));
+  renderPoints();
+  paintSummary();
+  return true;
 }
 
 /* ---------------- 构图 ---------------- */
@@ -299,7 +308,6 @@ function renderSlots() {
     S.slotRatio[e.target.dataset.ratio] = e.target.value;
     paintSummary();
     renderNodes();
-    auditSoon();
   });
   $$('#slotBox .slot-row-x').forEach(b => b.onclick = () => {
     const k = b.dataset.del;
@@ -309,7 +317,6 @@ function renderSlots() {
     renderSlots();
     paintSummary();
     renderNodes();
-    auditSoon();
   });
   $('#slotCount').textContent = S.slots.size;
   renderNodes();
@@ -476,7 +483,7 @@ function paintPicker() {
     // 主体也是多选（可连续加多张），同样留在弹窗里。
     if (kind !== 'slot' && kind !== 'subject') closePicker();
     else paintPicker();
-    renderSlots(); renderLibSlots(); renderSubject(); paintSummary(); renderNodes(); auditSoon();
+    renderSlots(); renderLibSlots(); renderSubject(); paintSummary(); renderNodes();
   });
 }
 
@@ -583,7 +590,6 @@ function useLibraryItem(tab, key) {
   renderLibSlots();
   paintSummary();
   renderNodes();
-  auditSoon();
   setView('work');
   toast('已套用「' + (LIB_TABS.find(t => t.id === tab)?.label || '') + '」并进入工作台');
 }
@@ -1015,7 +1021,6 @@ function removeNode(id) {
   renderSlots();
   paintSummary();
   renderNodes();
-  auditSoon();
   toast('已移除「' + (NODE_DEF[n.kind]?.title || n.kind) + '」，左侧选择已同步取消');
 }
 
@@ -1159,48 +1164,6 @@ function renderPrompts() {
     renderPrompts();
     toast('已恢复这一段原文');
   });
-}
-
-/* ---------------- 诚信校验 ---------------- */
-let auditTimer = null;
-function auditSoon() {
-  clearTimeout(auditTimer);
-  auditTimer = setTimeout(runAudit, 260);
-}
-
-async function runAudit() {
-  if (!S.state) return;
-  try {
-    const r = await api('/api/audit', {
-      category: S.cat,
-      selling_points: [...S.sp],
-      slots: [...S.slots],
-      motif_name: S.motif,
-      user_prompt: S.userPrompt,
-    }, 'POST');
-    renderAudit(r);
-  } catch (e) {
-    renderAudit({ ok: false, issues: [{ level: 'warn', reason: '校验服务不可用：' + e.message, fix: '' }], conflicts: [] });
-  }
-}
-
-function renderAudit(r) {
-  const block = (r.issues || []).filter(i => i.level === 'block');
-  const warn = (r.issues || []).filter(i => i.level !== 'block');
-  const conf = r.conflicts || [];
-  $('#auditDot').className = 'dot ' + (block.length ? 'bad' : (warn.length || conf.length ? 'warn' : ''));
-  $('#auditTitle').textContent = block.length ? '有 ' + block.length + ' 项会拦截发样' : (warn.length || conf.length ? '有提示，仍可发样' : '通过');
-  const list = [
-    ...block.map(i => ({ ...i, cls: 'block' })),
-    ...warn.map(i => ({ ...i, cls: 'warn' })),
-    ...conf.map(c => ({ cls: 'warn', reason: c.reason, fix: c.fix, hits: [...c.left, ...c.right] })),
-  ];
-  $('#auditList').innerHTML = list.length ? list.map(i =>
-    `<div class="audit-item ${i.cls}">
-      <b>${i.cls === 'block' ? '拦截' : '提示'}${i.hits?.length ? ' · ' + esc(i.hits.join('、')) : ''}</b>
-      <p>${esc(i.reason)}</p>${i.fix ? `<small>改法：${esc(i.fix)}</small>` : ''}
-    </div>`).join('') : '<div class="audit-ok">四类诚信检查已通过：材质、尺寸、绝对化用语、纹样来源。</div>';
-  $('#btnOrder').classList.toggle('blocked', block.length > 0);
 }
 
 /* ---------------- 本地缓存 ---------------- */
@@ -1390,7 +1353,6 @@ async function pollJob(id) {
       S.order = r;
       renderGallery(r);
       saveLastOrder(r);
-      renderAudit(r.audit || { ok: true, issues: [], conflicts: [] });
       const secs = ((Date.now() - t0) / 1000).toFixed(0);
       $('#status').textContent = '完成 · ' + (r.items || []).length + ' 张 · ' + secs + ' 秒';
       if (r.errors?.length) {
@@ -1406,9 +1368,8 @@ async function pollJob(id) {
       return;
     }
     if (job.state === 'error') {
-      if (job.result?.audit) renderAudit(job.result.audit);
       $('#status').className = 'status err';
-      $('#status').textContent = '发样被拦下：' + (job.error || '');
+      $('#status').textContent = '发样失败：' + (job.error || '');
       boxDone(false);
       setBusy(false);
       S.jobId = '';
@@ -2200,7 +2161,18 @@ function bind() {
   bindShortcuts();
   on('#btnUploadAct', () => $('#fileInput').click());
   $('#fileInput').onchange = upload;
-  on('#spClear', () => { S.sp.clear(); renderPoints(); paintSummary(); auditSoon(); });
+  on('#spClear', () => { S.sp.clear(); renderPoints(); paintSummary(); });
+  const spInput = $('#spInput');
+  const submitPoint = () => {
+    if (addSellingPoint(spInput.value)) spInput.value = '';
+    spInput.focus();
+  };
+  on('#spAdd', submitPoint);
+  spInput?.addEventListener('keydown', e => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    submitPoint();
+  });
   on('#btnPromptView', async () => {
     const box = $('#promptBox');
     const open = !box.classList.contains('on');
@@ -2266,7 +2238,7 @@ function bind() {
     else if (kind === 'bg') S.bg = '';
     else if (kind === 'motif') { S.motif = ''; S.motifPath = ''; S.motifConfirmed = false; }
     closePicker();
-    renderLibSlots(); renderSlots(); paintSummary(); renderNodes(); auditSoon();
+    renderLibSlots(); renderSlots(); paintSummary(); renderNodes();
     toast('已清除该项，对应节点同步移除');
   });
   $('#picker').onclick = e => { if (e.target.id === 'picker') closePicker(); };
@@ -2754,7 +2726,6 @@ function renderAll() {
   $('#userPrompt').value = S.userPrompt || '';
   $('#promptCount').textContent = (S.userPrompt || '').length;
   paintSummary();
-  runAudit();
   renderNodes();
   requestAnimationFrame(drawWires);
 }
@@ -2848,7 +2819,7 @@ function renderMotifScroll() {
   $$('#motifScroll [data-use]').forEach(b => b.onclick = () => {
     S.motif = b.dataset.use;
     S.motifPath = '';
-    renderMotifs(); paintSummary(); auditSoon(); saveCache();
+    renderMotifs(); paintSummary(); saveCache();
     setView('work');
     toast('已取「' + b.dataset.use + '」入工作台');
   });

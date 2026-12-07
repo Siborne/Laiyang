@@ -153,6 +153,11 @@ img{display:block}
 .chip[aria-pressed="true"],.chip.on{background:var(--zhu);border-color:var(--zhu);color:#fff}
 /* 卖点 chip 是最常点的控件，别为了紧凑把它压到 26px。 */
 .chip.sm{padding:5px 10px;font-size:11.5px;min-height:28px}
+.sp-add{display:flex;gap:6px;padding:8px 13px 0}
+.sp-add input{flex:1;min-width:0;height:30px;border:1px solid var(--line);border-radius:8px;
+  background:#fff;padding:0 9px;font-size:11.5px}
+.sp-add input::placeholder{color:var(--ink-4)}
+.sp-add .mini{flex:0 0 auto;padding:0 12px}
 
 .slots{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:0 13px 12px}
 .slot{position:relative;border:1px solid var(--line);border-radius:var(--r-sm);background:#fff;
@@ -711,18 +716,6 @@ body.lb-open{overflow:hidden}
 .pv-ref figcaption i{font-style:normal;color:var(--zhu);margin-right:2px}
 .pv-refhint{margin:0;padding:0 9px 7px;font-size:9.5px;color:var(--ink-4);line-height:1.5}
 
-.audit .g-head{gap:7px}
-.audit-state{margin-left:auto;font-size:10.5px;color:var(--ok);font-weight:500}
-.audit-list{padding:0 11px 11px;max-height:220px;overflow:auto}
-.audit-ok{font-size:10.5px;color:var(--ink-3);line-height:1.7;background:#F3F7F1;border-radius:6px;padding:8px}
-.audit-item{border-left:2px solid var(--warn);background:#FBF7EC;border-radius:0 6px 6px 0;
-  padding:6px 8px;margin-bottom:6px}
-.audit-item.block{border-left-color:var(--bad);background:#FCF1EF}
-.audit-item b{display:block;font-size:10px;letter-spacing:.5px;color:var(--warn)}
-.audit-item.block b{color:var(--bad)}
-.audit-item p{font-size:10.5px;color:var(--ink-2);line-height:1.55;margin:2px 0}
-.audit-item small{font-size:9.5px;color:var(--ink-3);line-height:1.5;display:block}
-
 .cta{margin-top:auto;background:#fff;border:1px solid var(--line);border-radius:var(--r-md);
   padding:11px;box-shadow:var(--sh-2);position:sticky;bottom:10px}
 .cta .lead{font-size:10.5px;color:var(--ink-3);letter-spacing:.8px;margin-bottom:8px}
@@ -733,7 +726,6 @@ body.lb-open{overflow:hidden}
   transition:.16s;display:flex;align-items:center;justify-content:center;gap:8px}
 .primary:hover{filter:brightness(1.05)}
 .primary:disabled{opacity:.55;cursor:not-allowed}
-.primary.blocked{background:linear-gradient(180deg,#9A8B7A,#7E7164);box-shadow:none}
 .primary.sm{padding:8px 18px;font-size:12px;letter-spacing:2px;width:auto}
 .primary .spin{width:12px;height:12px;border-radius:50%;border:2px solid rgba(255,255,255,.4);
   border-top-color:#fff;animation:sp .7s linear infinite;display:none}

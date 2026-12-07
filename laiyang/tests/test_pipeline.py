@@ -28,7 +28,6 @@ sys.path.insert(0, ROOT)
 import figures  # noqa: E402
 import pipeline  # noqa: E402
 import server  # noqa: E402
-import trust  # noqa: E402
 
 
 def solid_png(size=(200, 200), color=(180, 40, 40), alpha=255):
@@ -101,45 +100,6 @@ class ComposeTests(unittest.TestCase):
                 self.assertEqual(Image.open(io.BytesIO(out)).size, size)
 
 
-class TrustTests(unittest.TestCase):
-    def test_material_overclaim_blocked(self):
-        r = trust.audit("ceramic", ["骨瓷"], ["hero"])
-        self.assertFalse(r["ok"])
-        self.assertIn("material", [i["type"] for i in r["issues"]])
-
-    def test_size_claim_without_size_slot_warns(self):
-        r = trust.audit("ceramic", ["口径 9.5cm"], ["hero"])
-        self.assertTrue(r["ok"])
-        self.assertIn("size", [i["type"] for i in r["issues"]])
-
-    def test_absolute_claim_blocked(self):
-        r = trust.audit("apparel", ["全网最低价"], ["hero"])
-        self.assertFalse(r["ok"])
-        self.assertIn("absolute", [i["type"] for i in r["issues"]])
-
-    def test_unknown_selling_point_blocked(self):
-        r = trust.audit("tea", ["包治百病"], ["hero"],
-                        allowed_points=["高山原料", "汤色明亮"])
-        self.assertFalse(r["ok"])
-        self.assertIn("added", [i["type"] for i in r["issues"]])
-
-    def test_normal_points_pass(self):
-        r = trust.audit("ceramic", ["手工描金", "釉面通透"], ["hero", "detail"],
-                        allowed_points=["手工描金", "釉面通透"])
-        self.assertTrue(r["ok"])
-        self.assertEqual(r["issues"], [])
-
-    def test_conflict_detected(self):
-        r = trust.audit("ceramic", ["手工描金", "9.9"], ["hero"])
-        self.assertTrue(r["conflicts"])
-
-    def test_motif_replica_claim_blocked(self):
-        r = trust.audit("craft", ["礼盒装"], ["gift"], motif_name="荔枝",
-                        user_prompt="要文物同款")
-        self.assertFalse(r["ok"])
-        self.assertIn("motif", [i["type"] for i in r["issues"]])
-
-
 class ApiTests(unittest.TestCase):
     PORT = "8931"
 
@@ -190,14 +150,17 @@ class ApiTests(unittest.TestCase):
         self.assertTrue(all(c["subjects"] for c in st["categories"]))
         self.assertTrue(any(s["alpha"] for c in st["categories"] for s in c["subjects"]))
 
-    def test_order_blocks_unverified_claim(self):
-        with self.assertRaises(urllib.error.HTTPError) as cm:
-            self.post("/api/order", {
-                "category": "ceramic", "slots": ["hero"], "selling_points": ["骨瓷"],
-                "subject_path": "laiyang/assets/subjects/subj-ceramic.png", "provider": "mock"})
-        self.assertEqual(cm.exception.code, 422)
-        body = json.loads(cm.exception.read().decode("utf-8"))
-        self.assertIn("material", [i["type"] for i in body["audit"]["issues"]])
+    def test_custom_selling_point_is_accepted(self):
+        """卖点允许用户直接输入，不能再被旧的诚信校验拦截。"""
+        st = self.get("/api/state")
+        cat = st["categories"][0]
+        subj = next(s for s in cat["subjects"] if s["alpha"])
+        r = self.post("/api/order", {
+            "category": cat["key"], "slots": ["hero"],
+            "selling_points": ["自定义卖点：骨瓷手感"],
+            "subject_path": subj["rel"], "provider": "mock"})
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["record"]["selling_points"], ["自定义卖点：骨瓷手感"])
 
     def test_order_regenerate_export(self):
         st = self.get("/api/state")
@@ -457,7 +420,7 @@ class ApiTests(unittest.TestCase):
         self.assertIn("SKU", body["error"])
 
     def test_batch_per_sku_overrides(self):
-        """逐 SKU 覆盖品类 / 主体；换品类时卖点自动换成新品类自己的。"""
+        """逐 SKU 覆盖品类 / 主体，各行独立出图。"""
         st = self.get("/api/state")
         cats = {c["key"]: c for c in st["categories"]}
         cer, app = cats["ceramic"], cats["apparel"]
@@ -468,7 +431,6 @@ class ApiTests(unittest.TestCase):
                 {"sku": "MIX-APP", "overrides": {
                     "category": "apparel", "subject_path": app["subjects"][0]["rel"]}},
             ],
-            # 基础模板是陶瓷的卖点；服饰那一单不能因此被诚信校验拦掉。
             "category": "ceramic", "subject_path": cer["subjects"][0]["rel"],
             "slots": ["hero"], "selling_points": cer["points"][:1],
             "provider": "mock", "bg": "studio-white"})

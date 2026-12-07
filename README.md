@@ -156,7 +156,6 @@ laiyang/
   figures.py       图位、画幅、机位、光位、叙事
   presets.py       图位/机位/光位/纹样预设图生成
   providers.py     多后端：mock / ark / openai_compat / gemini / custom
-  trust.py         诚信校验与卖点冲突
   tools/           gen_presets.py：用 Seedream 批量生成素材库预设图
   web/             前端（index.html + app.js + style.css）
   assets/          subjects 主体、presets 预设、motifs 纹样

@@ -78,7 +78,11 @@
           <button class="g-act" id="spClear">清空</button>
         </div>
         <div class="chips" id="spChips"></div>
-        <p class="hint">建议 3–5 个。卖点会写进提示词，并触发诚信校验。</p>
+        <div class="sp-add">
+          <input id="spInput" maxlength="24" placeholder="直接输入卖点，回车添加">
+          <button class="mini" id="spAdd">添加</button>
+        </div>
+        <p class="hint">建议 3–5 个。可直接输入自定义卖点；卖点会写进提示词。</p>
       </section>
 
       <section class="group">
@@ -229,15 +233,6 @@
         </div>
       </section>
 
-      <section class="group audit">
-        <div class="g-head">
-          <span class="dot" id="auditDot"></span>
-          <span class="g-title">诚信校验</span>
-          <b class="audit-state" id="auditTitle">检查中</b>
-        </div>
-        <div class="audit-list" id="auditList"></div>
-      </section>
-
       <div class="cta">
         <div class="lead">将生成 <b id="willGen">0</b> 张 · <span id="routeHint">有图走图生图</span></div>
         <button class="primary" id="btnOrder"><span class="spin"></span><span>发样</span></button>
@@ -323,7 +318,7 @@
       <span class="m-note-seal">界</span>
       <div>
         <b>使用边界</b>
-        <p>母题只作为背景层纹理与叙事语气出现，不覆盖、不改写商品本体纹样。涉及「文物同款」「1:1 复刻」的表述会被诚信校验拦截。这是对匠人的尊重，也是对买主的诚实。</p>
+        <p>母题只作为背景层纹理与叙事语气出现，不覆盖、不改写商品本体纹样。涉及「文物同款」「1:1 复刻」的表述，请自行核实授权与来源。这是对匠人的尊重，也是对买主的诚实。</p>
       </div>
     </section>
   </div>
