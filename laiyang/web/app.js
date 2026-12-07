@@ -940,6 +940,8 @@ function renderNodes() {
     const folded = S.folded.has(n.id);
     // 主体节点也能删：等同从左侧主体组移除这一张。
     const removable = n.kind !== 'output';
+    // 编辑按钮直接复用左侧素材槽的悬浮选择器，不另做一套改图逻辑。
+    const editable = n.kind !== 'output';
     const x = n.x;
     const y = n.y;
     const meta = nodeMeta(n);
@@ -956,6 +958,7 @@ function renderNodes() {
         ${nodeBody(n)}
         ${no ? `<span class="n-badge ${n.kind === 'output' ? 'zhu' : ''}">${no}</span>` : ''}
         <div class="n-acts">
+          ${editable ? `<button class="n-edit" data-edit="${n.id}" title="更换素材">✎</button>` : ''}
           <button class="n-fold" data-fold="${n.id}" title="${folded ? '展开' : '折叠'}">${folded ? '＋' : '－'}</button>
           ${removable ? `<button class="n-del" data-del="${n.id}" title="删除节点">×</button>` : ''}
         </div>
@@ -971,6 +974,11 @@ function renderNodes() {
     const id = b.dataset.fold;
     S.folded.has(id) ? S.folded.delete(id) : S.folded.add(id);
     renderNodes(); drawWires();
+  });
+  $$('#nodes .n-edit').forEach(b => b.onclick = e => {
+    e.stopPropagation();
+    const n = S.nodes.find(x => x.id === b.dataset.edit);
+    if (n) openPicker(n.kind);
   });
   $$('#nodes .n-del').forEach(b => b.onclick = e => {
     e.stopPropagation();

@@ -314,10 +314,11 @@ body.node-dragging *{cursor:grabbing!important;user-select:none!important}
 /* 卡片操作：悬停才显现，避免盖住图片。 */
 .n-acts{position:absolute;right:7px;top:7px;display:flex;gap:4px;opacity:0;transition:.18s}
 .node:hover .n-acts,.node.dragging .n-acts{opacity:1}
-.n-fold,.n-del{width:26px;height:26px;border-radius:99px;border:none;
+.n-fold,.n-del,.n-edit{width:26px;height:26px;border-radius:99px;border:none;
   background:rgba(255,255,255,.92);color:#6B5B45;font-size:13px;line-height:1;
   display:grid;place-items:center;transition:.14s;box-shadow:0 1px 4px rgba(60,44,24,.14)}
 .n-fold:hover{background:#fff;color:var(--ink)}
+.n-edit:hover{background:#fff;color:var(--zhu)}
 .n-del:hover{background:var(--zhu);color:#fff}
 /* 底部信息条：固定 46px 高，标题一行 + 副标题一行，超出省略。 */
 .n-info{flex:0 0 46px;height:46px;padding:6px 3px 0;min-width:0;display:flex;
@@ -1070,6 +1071,8 @@ body.lb-open{overflow:hidden}
   /* 窄屏回到文档流：卡片高度交给内容，JS 算的像素高度会撑破网格。 */
   .node{position:static;width:auto;height:auto!important;cursor:default}
   .n-shot{height:auto!important;aspect-ratio:1/1}
+  /* 触屏没有 hover：操作按钮常驻，否则编辑 / 删除在手机上点不到。 */
+  .n-acts{opacity:1}
   .node .n-title,.node{cursor:default}
   .drag-tip{display:none}
   .cta{position:static}
