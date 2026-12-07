@@ -140,12 +140,11 @@ async function boot() {
 async function loadProviders() {
   try {
     const pv = await api('/api/providers');
-    const sel = $('#provider');
-    sel.innerHTML = (pv.items || []).map(p =>
-      `<option value="${esc(p.name)}" ${p.name === pv.default ? 'selected' : ''}>${esc(p.label)}${p.ready ? '' : '（未配置）'}</option>`
-    ).join('');
     S.provider = pv.default;
     const cur = (pv.items || []).find(p => p.name === pv.default);
+    // 服务商只读展示；切换统一走「设置」，避免工作台里两个入口打架。
+    $('#provName').textContent = cur
+      ? cur.label + (cur.ready ? '' : '（未配置）') : '未配置';
     $('#provPill').textContent = cur ? cur.label : '未配置';
     $('#apiDot').className = 'dot' + (cur && cur.ready ? '' : ' warn');
     $('#provState').textContent = cur ? (cur.ready ? '已就绪' : '需要配置') : '未配置';
@@ -2112,7 +2111,6 @@ function bind() {
   if (protoSel) protoSel.onchange = () => syncCustomFields();
   on('#btnCloseModal', () => $('#modal').classList.remove('on'));
   $('#modal').onclick = e => { if (e.target.id === 'modal') $('#modal').classList.remove('on'); };
-  $('#provider').onchange = e => { S.provider = e.target.value; };
   // 图集名可留空：空值时后端用默认前缀命名，不要强行塞一个假 SKU。
   $('#sku').oninput = e => { S.sku = e.target.value.trim(); };
   $('#userPrompt').oninput = e => {
