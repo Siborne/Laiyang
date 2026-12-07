@@ -532,6 +532,7 @@ const CARD_IMG_MAX = 330;  // 竖图上限，超过就裁一点，避免一张 9
 const CARD_IMG_MIN = 92;   // 横图下限，16:9 也留出可辨认的高度
 const ROW_GAP_Y = 26;      // 行与行之间的空隙
 const FOLD_IMG_H = 120;    // 折叠态只留一条图片带
+const WIRE_CORRIDOR = 96;  // 参考列与输出列之间的走线走廊
 
 // 素材原始比例：优先后端读到的真实宽高，退回构图声明的 ratio（如 3:4 / 16:9）。
 function ratioFromText(txt) {
@@ -603,7 +604,9 @@ function outputSlot(list) {
     bottom = Math.max(bottom, n.y + nodeSize(n).h);
   });
   const y = Number.isFinite(top) ? Math.max(PAD_Y, (top + bottom - h) / 2) : PAD_Y;
-  return { x: PAD_X + g * (NODE_W + NODE_GAP_X), y };
+  // 输出列与参考列之间留一条走廊（WIRE_CORRIDOR）：连线要从这里弯过去，
+  // 紧贴着摆会让曲线退化成一条直线。
+  return { x: PAD_X + g * (NODE_W + NODE_GAP_X) + WIRE_CORRIDOR, y };
 }
 
 // 「整理」= 左侧按 01、02、03 的顺序铺成规整网格，右侧单独放一个输出。
@@ -1871,45 +1874,95 @@ function setView(v) {
   if (v === 'history') renderChronicle();
 }
 
-/* ---------------- 编排连线（自动曲线） ---------------- */
+/* ---------------- 编排连线（真·贝塞尔曲线） ---------------- */
 // 用户不需要手动接线：选中什么就送什么。连线只是「这些参考会进模型」的可视化。
-// 走线规则（曲线 + 自动避让）：
-//   卡片底边中点 → 下方行间空隙 → 平滑右拐进主干 → 主干垂直汇流 → 弯进输出卡片。
-// 行间空隙是按「本行最高卡片」算出来的，所以横线永远从卡片下方穿过，不会压到卡片。
-const WIRE_R = 16;      // 拐角半径：直角折线变成圆角曲线
-const WIRE_LANE = 13;   // 通道离卡片底边的距离
+// 每张卡片各走一条三次贝塞尔：从卡片右缘中部水平甩出，弯向输出卡片左缘中部。
+// 生成多条候选曲线（平直 / 上拱 / 下拱 / 绕行），逐条采样检测是否压到别的卡片，
+// 取第一条不穿卡的，所以曲线会自己绕开挡路的卡片。
+const WIRE_BOW = 30;      // 起终点同高时的最小拱高，保证看起来是弧线而不是直线
+const WIRE_CLEAR = 18;    // 曲线与卡片之间至少留的空隙
+const WIRE_SAMPLES = 40;  // 采样密度：越高越不容易漏判穿卡
+const WIRE_LANE = 14;     // 通道离本行卡片底边的距离
 
 function _boxOf(n) {
   const size = nodeSize(n);
   return { x: n.x, y: n.y, w: size.w, h: size.h };
 }
 
-// 把一组卡片按「顶边对齐」分行，同一行的卡片共用一条下方通道。
-function _rowsOf(boxes) {
-  const rows = [];
-  boxes.slice().sort((a, b) => a.y - b.y).forEach(b => {
-    const row = rows.find(r => Math.abs(r.y - b.y) < 12);
-    if (row) { row.items.push(b); row.bottom = Math.max(row.bottom, b.y + b.h); }
-    else rows.push({ y: b.y, bottom: b.y + b.h, items: [b] });
-  });
-  return rows;
+// 三次贝塞尔取点。
+function _bez(p0, c1, c2, p3, t) {
+  const u = 1 - t;
+  const a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t;
+  return [a * p0[0] + b * c1[0] + c * c2[0] + d * p3[0],
+          a * p0[1] + b * c1[1] + c * c2[1] + d * p3[1]];
 }
 
-// 带圆角的折线：横竖两段之间用二次贝塞尔过渡，读起来是曲线而不是硬折角。
-function _rounded(pts, r = WIRE_R) {
-  let d = `M${pts[0][0]},${pts[0][1]}`;
-  for (let i = 1; i < pts.length - 1; i++) {
-    const [px, py] = pts[i - 1], [cx, cy] = pts[i], [nx, ny] = pts[i + 1];
-    const d1 = Math.hypot(cx - px, cy - py), d2 = Math.hypot(nx - cx, ny - cy);
-    const rr = Math.min(r, d1 / 2, d2 / 2);
-    if (rr < 1) { d += ` L${cx},${cy}`; continue; }
-    const ux1 = (cx - px) / (d1 || 1), uy1 = (cy - py) / (d1 || 1);
-    const ux2 = (nx - cx) / (d2 || 1), uy2 = (ny - cy) / (d2 || 1);
-    d += ` L${cx - ux1 * rr},${cy - uy1 * rr}`;
-    d += ` Q${cx},${cy} ${cx + ux2 * rr},${cy + uy2 * rr}`;
+// 曲线是否压到卡片：两端各让 2 个采样点，避开起点 / 终点自己的卡片。
+function _bezHits(p0, c1, c2, p3, boxes) {
+  for (let i = 2; i <= WIRE_SAMPLES - 2; i++) {
+    const [x, y] = _bez(p0, c1, c2, p3, i / WIRE_SAMPLES);
+    for (const b of boxes) {
+      if (x > b.x + 2 && x < b.x + b.w - 2 && y > b.y + 2 && y < b.y + b.h - 2) return true;
+    }
   }
-  const last = pts[pts.length - 1];
-  return d + ` L${last[0]},${last[1]}`;
+  return false;
+}
+
+// 曲线压到卡片的程度：采样点落进卡片里就计一次。
+// 不要求「绝对不碰」——线本来就在卡片下方，穿过去会被卡片挡住；
+// 这里只是挑一条遮挡最少的走向，能绕开就绕开。
+function _bezScore(p0, c1, c2, p3, boxes) {
+  let hits = 0;
+  for (let i = 2; i <= WIRE_SAMPLES - 2; i++) {
+    const [x, y] = _bez(p0, c1, c2, p3, i / WIRE_SAMPLES);
+    for (const b of boxes) {
+      if (x > b.x + 2 && x < b.x + b.w - 2 && y > b.y + 2 && y < b.y + b.h - 2) hits++;
+    }
+  }
+  return hits;
+}
+
+// 一张卡片 → 输出：一条独立的三次贝塞尔，不经主干。
+// 起点是卡片右缘中部，终点是输出左缘上按卡片纵向位置分配的一个点
+// （多张卡片错开接入，线不会挤在同一点）。
+// 控制臂保持水平切线，所以出卡是「飞」出去的弧，入输出是水平切入。
+function _wireFor(from, to, entryY, others) {
+  const x0 = from.x + from.w, y0 = from.y + from.h / 2;
+  const x3 = to.x, y3 = entryY;
+  const p0 = [x0, y0], p3 = [x3, y3];
+  const gapX = Math.max(1, x3 - x0);
+  const dx = Math.min(gapX * 0.42, Math.max(26, gapX * 0.36));
+
+  // 候选拱高：0 是自然 S 形，正负值让弧线从卡片上方 / 下方绕过去。
+  const bows = [0, 40, -40, 80, -80, 130, -130, 200, -200, 280, -280];
+  let best = null, bestScore = Infinity;
+  for (const bow of bows) {
+    // 拱高按「离起终点较远的一端」施加，避免和相邻卡片打架。
+    const c1 = [x0 + dx, y0 - bow * 0.55];
+    const c2 = [x3 - dx, y3 - bow * 0.55];
+    const score = _bezScore(p0, c1, c2, p3, others) + _overshoot(p0, c1, c2, p3) * 0.6 + Math.abs(bow) / 2600;
+    if (score < bestScore) { bestScore = score; best = [p0, c1, c2, p3]; }
+    if (bestScore === 0) break;
+  }
+  return best;
+}
+
+// 曲线跑出「起终点纵向范围」的程度：超出去就会先绕一大圈再折回来，
+// 看起来像多余的钩子，所以按超出量扣分。
+function _overshoot(p0, c1, c2, p3) {
+  const lo = Math.min(p0[1], p3[1]), hi = Math.max(p0[1], p3[1]);
+  let over = 0;
+  for (let i = 1; i < WIRE_SAMPLES; i++) {
+    const y = _bez(p0, c1, c2, p3, i / WIRE_SAMPLES)[1];
+    if (y < lo) over += lo - y;
+    else if (y > hi) over += y - hi;
+  }
+  return over / WIRE_SAMPLES;
+}
+
+function _pathOf([p0, c1, c2, p3]) {
+  const n = v => Math.round(v * 10) / 10;
+  return `M${n(p0[0])},${n(p0[1])} C${n(c1[0])},${n(c1[1])} ${n(c2[0])},${n(c2[1])} ${n(p3[0])},${n(p3[1])}`;
 }
 
 function drawWires() {
@@ -1931,33 +1984,34 @@ function drawWires() {
   const boxes = S.nodes.filter(n => n.kind !== 'output' && Number.isFinite(n.x)).map(_boxOf);
   if (!boxes.length) { svg.innerHTML = ''; return; }
 
-  // 主干放在「最右卡片」与「输出左缘」之间的空隙里。
-  const maxRight = Math.max(...boxes.map(b => b.x + b.w));
-  const gap = Math.max(10, outBox.x - maxRight);
-  const busX = maxRight + Math.max(6, gap * 0.5);
-  const outMidY = outBox.y + outBox.h / 2;
-
-  const rows = _rowsOf(boxes);
+  // 每张卡片各走一条线，直接汇入输出左缘，不经过主干。
+  // 判断顺序：
+  //   1) 卡片中心与输出中心水平对齐，且这条水平线上没有别的卡片挡路 → 直线；
+  //   2) 否则（纵向错位或有障碍）→ 贝塞尔曲线，自动往上 / 往下绕。
+  // 曲线模式下接入点在输出左缘均匀错开，多条线不会挤在同一点。
   const parts = [];
-  const lanes = [];
-  rows.forEach(row => {
-    // 通道在本行最高卡片的下方，保证整行横穿都不会碰到卡片。
-    const lane = row.bottom + WIRE_LANE;
-    lanes.push(lane);
-    row.items.forEach(b => {
-      const cx = b.x + b.w / 2;
-      const bottom = b.y + b.h;
-      // 卡片底边中点 → 通道 → 右拐进主干。
-      parts.push(`<circle class="port" cx="${cx}" cy="${bottom}" r="2.4"/>`);
-      parts.push(`<path d="${_rounded([[cx, bottom], [cx, lane], [busX, lane]])}"/>`);
-    });
+  const outMidY = outBox.y + outBox.h / 2;
+  const sorted = boxes.slice().sort((a, b) => (a.y + a.h / 2) - (b.y + b.h / 2));
+  const span = outBox.h * 0.72;
+  sorted.forEach((b, i) => {
+    const x0 = b.x + b.w, y0 = b.y + b.h / 2;
+    const x3 = outBox.x;
+    const others = boxes.filter(o => o !== b).concat([outBox]);
+    // 对齐检查：中心差 8px 内算对齐。
+    const aligned = Math.abs(y0 - outMidY) <= 8;
+    // 障碍检查：把这条水平线当退化贝塞尔采样，落进任何卡片就算被挡。
+    const clear = aligned
+      && _bezScore([x0, y0], [x0 + 1, y0], [x3 - 1, y0], [x3, y0], others) === 0;
+    parts.push(`<circle class="port" cx="${Math.round(x0)}" cy="${Math.round(y0)}" r="2.4"/>`);
+    if (clear) {
+      parts.push(`<path d="M${Math.round(x0)},${Math.round(y0)} L${Math.round(x3)},${Math.round(outMidY)}"/>`);
+      return;
+    }
+    // 曲线：按顺序在输出左缘分配接入点。
+    const t = sorted.length === 1 ? 0.5 : i / (sorted.length - 1);
+    const entryY = outMidY + (t - 0.5) * span;
+    parts.push(`<path d="${_pathOf(_wireFor(b, outBox, entryY, others))}"/>`);
   });
-
-  // 主干：一条竖直曲线把所有通道串起来，再弯进输出左缘。
-  const top = Math.min(...lanes, outMidY);
-  const bot = Math.max(...lanes, outMidY);
-  parts.push(`<path class="bus" d="${_rounded([[busX, top], [busX, bot]])}"/>`);
-  parts.push(`<path class="bus" d="${_rounded([[busX, outMidY], [outBox.x, outMidY]])}"/>`);
   svg.innerHTML = parts.join('');
 }
 
