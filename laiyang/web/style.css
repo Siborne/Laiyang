@@ -52,7 +52,7 @@ img{display:block}
 .dot.warn{background:var(--gold);box-shadow:0 0 0 3px rgba(185,144,85,.16)}
 .dot.bad{background:var(--bad);box-shadow:0 0 0 3px rgba(168,50,42,.14)}
 .icon-btn{width:34px;height:34px;border-radius:50%;border:1px solid var(--line);background:#fff;
-  display:grid;place-items:center;color:var(--ink-2);transition:.16s}
+  display:grid;place-items:center;color:var(--ink-2);transition:.16s;text-decoration:none;flex:0 0 auto}
 .icon-btn:hover{border-color:var(--ink-4);color:var(--ink)}
 
 /* ---------- 视图 ---------- */
