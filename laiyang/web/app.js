@@ -348,8 +348,6 @@ function libSlots() {
       custom: S.bgRefs[S.bg], note: '决定环境与台面' },
     { kind: 'motif', label: '纹样', key: S.motif, item: findIn(L.motifs, S.motif),
       custom: S.motifPath, note: '印在商品表面' },
-    { kind: 'slot', label: '构图', key: '', item: {},
-      custom: '', note: '可多选', count: S.slots.size },
   ];
 }
 
@@ -363,9 +361,7 @@ function renderLibSlots() {
   $('#libSlots').innerHTML = libSlots().map(s => {
     const rel = s.custom || (s.kind === 'camera' ? camRel(s.item)
       : s.kind === 'light' ? lightRel(s.item) : s.item.rel);
-    const name = (s.kind === 'slot' || s.kind === 'ref')
-      ? (s.count ? '已选 ' + s.count + ' 个' : '未选择')
-      : s.key ? (s.item.label || s.key) : '未选择';
+    const name = s.key ? (s.item.label || s.key) : '未选择';
     return `<button class="lib-slot" data-kind="${s.kind}" aria-pressed="${!!s.key}">
       <span class="ls-img">${rel ? `<img src="${imgUrl(rel)}" alt="${esc(name)}">` : '<i>＋</i>'}</span>
       <span class="ls-tx"><b>${esc(s.label)}</b><small>${esc(name)}</small></span>
