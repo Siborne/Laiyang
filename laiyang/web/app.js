@@ -522,12 +522,62 @@ const NODE_DEF = {
 };
 
 // 画布是无限工作区，节点用像素坐标，数量变多也不会互相压住。
-// 卡片按 posewear 的比例做：4:5 图片区 + 下方两行文字，整体更接近素材卡片。
-// ROW_H 是行距：卡片本体约 298px（4:5 图 + 两行文字），留出 24px 行间空隙。
+// 卡片宽度固定，图片区按素材原始比例长高：1:1 方卡、3:4 竖卡、16:9 横卡，
+// 这样构图节点不会把 16:9 的图裁成方图，背景也不会被拉成竖条。
 // 间距 22：1440 宽屏下画布约 696px，正好排 2 列卡片 + 1 列输出（3×200 + 2×22 + 32 = 676）。
-const NODE_W = 200, NODE_GAP_X = 22, ROW_H = 322, PAD_X = 16, PAD_Y = 58;
-// 卡片实际高度 ≈ 图 250 + 文字 46；折叠态只剩图片区 220。
-const CARD_W = NODE_W, CARD_H = 296, CARD_FOLD_W = 176, CARD_FOLD_H = 220;
+const NODE_W = 200, NODE_GAP_X = 22, PAD_X = 16, PAD_Y = 58;
+const CARD_PAD = 7;        // 卡片内边距（白卡到图片）
+const CARD_INFO_H = 46;    // 底部信息条：标题 + 一行副标题
+const CARD_IMG_MAX = 330;  // 竖图上限，超过就裁一点，避免一张 9:16 顶掉整屏
+const CARD_IMG_MIN = 92;   // 横图下限，16:9 也留出可辨认的高度
+const ROW_GAP_Y = 26;      // 行与行之间的空隙
+const FOLD_IMG_H = 120;    // 折叠态只留一条图片带
+
+// 素材原始比例：优先后端读到的真实宽高，退回构图声明的 ratio（如 3:4 / 16:9）。
+function ratioFromText(txt) {
+  const m = String(txt || '').match(/^\s*(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)\s*$/);
+  if (!m) return 0;
+  const w = parseFloat(m[1]), h = parseFloat(m[2]);
+  return w > 0 && h > 0 ? w / h : 0;
+}
+function ratioFromSize(size, fallback) {
+  if (Array.isArray(size) && size[0] > 0 && size[1] > 0) return size[0] / size[1];
+  return fallback || 1;
+}
+
+// 这张卡片的图片是什么比例。预设图多是 1:1；构图 3:4 / 16:9 与用户上传图按真实宽高。
+function nodeAspect(n) {
+  const cat = catOf();
+  if (n.kind === 'subject') return ratioFromSize(curSubject()?.size, 1);
+  if (n.kind === 'slot') {
+    const s = ((S.state || {}).slots || []).find(x => x.key === n.slot) || {};
+    const it = findIn(lib().slots, n.slot);
+    return ratioFromSize((it.sizes || {})[cat] || it.size || s.size, ratioFromText(s.ratio));
+  }
+  if (n.kind === 'camera' || n.kind === 'light' || n.kind === 'bg') {
+    const arr = { camera: lib().cameras, light: lib().lights, bg: lib().backgrounds }[n.kind];
+    const key = { camera: S.camera, light: S.light, bg: S.bg }[n.kind];
+    const it = findIn(arr, key);
+    return ratioFromSize((it.sizes || {})[cat] || it.size, 1);
+  }
+  if (n.kind === 'motif') return ratioFromSize(findIn(lib().motifs, S.motif).size, 1);
+  if (n.kind === 'ref') {
+    const r = (S.extraRefs || []).find(x => x.id === n.refId);
+    return ratioFromSize(r?.size, 1);
+  }
+  return 1;
+}
+
+// 卡片实际尺寸：宽度固定，高度 = 内边距 + 图片区（按比例）+ 底部信息条。
+function nodeSize(n) {
+  const imgW = NODE_W - CARD_PAD * 2;
+  if (S.folded.has(n.id)) return { w: NODE_W, h: CARD_PAD * 2 + FOLD_IMG_H };
+  if (n.kind === 'output') return { w: NODE_W, h: CARD_PAD * 2 + imgW + CARD_INFO_H };
+  // 极端长图 / 宽图收一下，避免一张 9:16 顶掉整屏或 21:9 只剩一条缝。
+  const a = Math.max(0.45, Math.min(3.4, nodeAspect(n) || 1));
+  const imgH = Math.max(CARD_IMG_MIN, Math.min(CARD_IMG_MAX, imgW / a));
+  return { w: NODE_W, h: CARD_PAD * 2 + imgH + CARD_INFO_H };
+}
 
 // 列数跟着画布实际宽度走：宽屏三列，窄屏两列，不产生横向滚动。
 function gridCols() {
@@ -542,21 +592,29 @@ function gridMaxCols() {
   return Math.max(1, gridCols() - 1);
 }
 
-// 输出节点固定落在最右一列、垂直居中于参考网格。
-function outputSlot(refCount) {
+// 输出节点固定落在最右一列、垂直居中于已摆放的参考。
+function outputSlot(list) {
   const g = gridMaxCols();
-  const rows = Math.max(1, Math.ceil(refCount / g));
-  return { x: PAD_X + g * (NODE_W + NODE_GAP_X), y: PAD_Y + Math.floor((rows - 1) / 2) * ROW_H };
+  const h = nodeSize({ id: 'n-out', kind: 'output' }).h;
+  let top = Infinity, bottom = -Infinity;
+  (list || []).forEach(n => {
+    if (n.kind === 'output' || !Number.isFinite(n.y)) return;
+    top = Math.min(top, n.y);
+    bottom = Math.max(bottom, n.y + nodeSize(n).h);
+  });
+  const y = Number.isFinite(top) ? Math.max(PAD_Y, (top + bottom - h) / 2) : PAD_Y;
+  return { x: PAD_X + g * (NODE_W + NODE_GAP_X), y };
 }
 
 // 「整理」= 左侧按 01、02、03 的顺序铺成规整网格，右侧单独放一个输出。
-// 输出独占一列并垂直居中，所有参考从左侧汇入它，读起来就是「一堆素材 → 一套图」。
+// 卡片高度随图片比例变化，所以按「逐列累加高度」摆，不能再用固定行距，
+// 否则 16:9 的卡片下面会空出一大块、9:16 的卡片会互相压住。
 function layoutNodes(list = S.nodes) {
   const cols = gridCols();
   // 画布还没显示（宽度 0）时不排布，等切到工作台再按真实列数落位。
   if (!cols) return;
   const colW = NODE_W + NODE_GAP_X;
-  const order = ['subject', 'slot', 'camera', 'light', 'bg', 'motif'];
+  const order = ['subject', 'slot', 'camera', 'light', 'bg', 'motif', 'ref'];
   const rank = k => {
     const i = order.indexOf(k);
     return i < 0 ? order.length : i;
@@ -566,17 +624,24 @@ function layoutNodes(list = S.nodes) {
   const outs = list.filter(n => n.kind === 'output');
 
   // 左侧网格：列数按画布宽度算，但要给输出列留出一列的位置。
+  // 依次填满每一行，行高取这一行最高的卡片。
   const gridMax = gridMaxCols();
-  refs.forEach((n, i) => {
-    n.x = PAD_X + (i % gridMax) * colW;
-    n.y = PAD_Y + Math.floor(i / gridMax) * ROW_H;
-  });
+  let y = PAD_Y;
+  for (let i = 0; i < refs.length; i += gridMax) {
+    const row = refs.slice(i, i + gridMax);
+    const rowH = Math.max(...row.map(n => nodeSize(n).h));
+    row.forEach((n, c) => {
+      n.x = PAD_X + c * colW;
+      n.y = y;
+    });
+    y += rowH + ROW_GAP_Y;
+  }
 
   // 右侧输出：独占一列，垂直居中于左侧网格。
-  const slot = outputSlot(refs.length);
+  const slot = outputSlot(refs);
   outs.forEach((n, i) => {
     n.x = slot.x;
-    n.y = slot.y + i * ROW_H;
+    n.y = slot.y + i * (nodeSize(n).h + ROW_GAP_Y);
   });
 }
 
@@ -600,21 +665,25 @@ function fixOverlap() {
 }
 
 // 只给「还没有坐标」的新节点找空位，已摆好的节点一律不动。
+// 新卡片直接追加到现有内容最下方，避免高低不一时压住别人的信息条。
 function placeUnpositioned() {
-  const cols = gridCols();
-  if (!cols) return;
-  const occupied = new Set(S.nodes.filter(n => Number.isFinite(n.x) && Number.isFinite(n.y))
-    .map(n => Math.round(n.x) + ':' + Math.round(n.y)));
+  const cols = gridMaxCols();
+  if (!gridCols()) return;
+  const placed = S.nodes.filter(n => Number.isFinite(n.x) && Number.isFinite(n.y) && n.kind !== 'output');
+  let y = PAD_Y;
+  placed.forEach(n => { y = Math.max(y, n.y + nodeSize(n).h + ROW_GAP_Y); });
   let cell = 0;
   S.nodes.forEach(n => {
     if (Number.isFinite(n.x) && Number.isFinite(n.y)) return;
-    while (cell < 200) {
-      const x = PAD_X + (cell % cols) * (NODE_W + NODE_GAP_X);
-      const y = PAD_Y + Math.floor(cell / cols) * ROW_H;
-      cell += 1;
-      const key = x + ':' + y;
-      if (!occupied.has(key)) { n.x = x; n.y = y; occupied.add(key); break; }
+    if (n.kind === 'output') {
+      const slot = outputSlot(S.nodes.filter(o => o.kind !== 'output' && Number.isFinite(o.y)));
+      n.x = slot.x; n.y = slot.y;
+      return;
     }
+    n.x = PAD_X + (cell % cols) * (NODE_W + NODE_GAP_X);
+    n.y = y;
+    cell += 1;
+    if (cell % cols === 0) y += nodeSize(n).h + ROW_GAP_Y;
   });
 }
 
@@ -651,14 +720,18 @@ function syncNodes() {
     if (Number.isFinite(p?.x) && Number.isFinite(p?.y)) { n.x = p.x; n.y = p.y; }
   });
   // 新节点落到第一个空网格位；已有节点保留用户拖过的位置。
-  const occupied = new Set(next.filter(n => n.x != null).map(n => Math.round(n.x) + ':' + Math.round(n.y)));
   const cols = gridMaxCols();
   // 画布还没显示（宽度 0，比如首屏在素材库）时不落位：
   // 否则会按 1 列竖着堆，切到工作台后再也不会自动摆正。
   if (!gridCols()) { S.nodes = next; return; }
   // 输出节点不参与网格排队，固定在最右一列居中。
-  const refCount = next.filter(n => n.kind !== 'output').length;
-  const slot = outputSlot(refCount);
+  const refs = next.filter(n => n.kind !== 'output');
+  const slot = outputSlot(refs);
+  // 新节点（没有坐标的）按顺序落到现有内容下方，避免压住已摆好的卡片。
+  let y = PAD_Y;
+  next.forEach(n => {
+    if (n.kind !== 'output' && Number.isFinite(n.y)) y = Math.max(y, n.y + nodeSize(n).h + ROW_GAP_Y);
+  });
   let cell = 0;
   next.forEach(n => {
     if (n.kind === 'output') {
@@ -666,13 +739,11 @@ function syncNodes() {
       return;
     }
     if (n.x != null) return;
-    while (cell < 200) {
-      const x = PAD_X + (cell % cols) * (NODE_W + NODE_GAP_X);
-      const y = PAD_Y + Math.floor(cell / cols) * ROW_H;
-      cell += 1;
-      const key = x + ':' + y;
-      if (!occupied.has(key)) { n.x = x; n.y = y; occupied.add(key); break; }
-    }
+    n.x = PAD_X + (cell % cols) * (NODE_W + NODE_GAP_X);
+    n.y = y;
+    cell += 1;
+    // 同一行铺满后再换行；换行时把 y 推到这一行最高卡片之下。
+    if (cell % cols === 0) y += nodeSize(n).h + ROW_GAP_Y;
   });
   S.nodes = next;
 }
@@ -752,9 +823,8 @@ function renderNodes() {
   const box = $('#nodes');
   // 无限画布：按最右 / 最下节点撑出内容尺寸，视野由 pan/zoom 控制。
   const cols = Math.max(1, colsNow);
-  // 画布高度要容纳最靠下的节点（用户可能把节点拖到别处），不能只按行数算。
-  const rows = Math.max(1, Math.ceil(S.nodes.length / cols),
-    Math.ceil((Math.max(0, ...S.nodes.map(n => (n.y || 0) + CARD_H)) - PAD_Y) / ROW_H));
+  // 画布高度直接取最靠下卡片的底边（卡片高低不一，不能按行数 × 固定行距算）。
+  const contentBottom = Math.max(0, ...S.nodes.map(n => (n.y || 0) + nodeSize(n).h));
   // 宽度同样按最靠右的节点撑开，栏宽收窄时节点不会被挤到画布外。
   const gridW = PAD_X * 2 + cols * NODE_W + (cols - 1) * NODE_GAP_X;
   const needW = Math.max(0, ...S.nodes.map(n => (n.x || 0) + NODE_W + PAD_X));
@@ -769,7 +839,7 @@ function renderNodes() {
     if (shiftY) S.pan.y -= shiftY * (S.zoom || 1);
   }
   const cw = Math.max(gridW, needW + shiftX);
-  const ch = PAD_Y + rows * ROW_H + 30;
+  const ch = contentBottom + PAD_Y + 40;
   box.style.width = cw + 'px';
   box.style.height = ch + 'px';
   box.innerHTML = S.nodes.map((n, i) => {
@@ -784,9 +854,13 @@ function renderNodes() {
     const x = n.x;
     const y = n.y;
     const meta = nodeMeta(n);
+    // 图片区高度由素材比例决定，卡片整体高度跟着变；信息条固定在卡片底部。
+    const size = nodeSize(n);
+    const imgH = folded ? FOLD_IMG_H : Math.round(size.h - CARD_PAD * 2 - CARD_INFO_H);
     return `<div class="node ${n.kind === 'output' ? 'out' : ''} ${folded ? 'folded' : ''}"
-        data-id="${n.id}" data-kind="${n.kind}" style="left:${Math.round(x)}px;top:${Math.round(y)}px">
-      <div class="n-shot">
+        data-id="${n.id}" data-kind="${n.kind}"
+        style="left:${Math.round(x)}px;top:${Math.round(y)}px;height:${Math.round(size.h)}px">
+      <div class="n-shot" style="height:${imgH}px">
         ${nodeBody(n)}
         ${no ? `<span class="n-badge ${n.kind === 'output' ? 'zhu' : ''}">${no}</span>` : ''}
         <div class="n-acts">
@@ -1797,10 +1871,47 @@ function setView(v) {
   if (v === 'history') renderChronicle();
 }
 
-/* ---------------- 编排连线（自动） ---------------- */
+/* ---------------- 编排连线（自动曲线） ---------------- */
 // 用户不需要手动接线：选中什么就送什么。连线只是「这些参考会进模型」的可视化。
-// 画法固定为直角汇流：每个节点从右缘水平出线 → 汇到一条竖直母线 → 水平进输出。
-// 这样在规整网格里也不会出现斜穿卡片的乱线。
+// 走线规则（曲线 + 自动避让）：
+//   卡片底边中点 → 下方行间空隙 → 平滑右拐进主干 → 主干垂直汇流 → 弯进输出卡片。
+// 行间空隙是按「本行最高卡片」算出来的，所以横线永远从卡片下方穿过，不会压到卡片。
+const WIRE_R = 16;      // 拐角半径：直角折线变成圆角曲线
+const WIRE_LANE = 13;   // 通道离卡片底边的距离
+
+function _boxOf(n) {
+  const size = nodeSize(n);
+  return { x: n.x, y: n.y, w: size.w, h: size.h };
+}
+
+// 把一组卡片按「顶边对齐」分行，同一行的卡片共用一条下方通道。
+function _rowsOf(boxes) {
+  const rows = [];
+  boxes.slice().sort((a, b) => a.y - b.y).forEach(b => {
+    const row = rows.find(r => Math.abs(r.y - b.y) < 12);
+    if (row) { row.items.push(b); row.bottom = Math.max(row.bottom, b.y + b.h); }
+    else rows.push({ y: b.y, bottom: b.y + b.h, items: [b] });
+  });
+  return rows;
+}
+
+// 带圆角的折线：横竖两段之间用二次贝塞尔过渡，读起来是曲线而不是硬折角。
+function _rounded(pts, r = WIRE_R) {
+  let d = `M${pts[0][0]},${pts[0][1]}`;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const [px, py] = pts[i - 1], [cx, cy] = pts[i], [nx, ny] = pts[i + 1];
+    const d1 = Math.hypot(cx - px, cy - py), d2 = Math.hypot(nx - cx, ny - cy);
+    const rr = Math.min(r, d1 / 2, d2 / 2);
+    if (rr < 1) { d += ` L${cx},${cy}`; continue; }
+    const ux1 = (cx - px) / (d1 || 1), uy1 = (cy - py) / (d1 || 1);
+    const ux2 = (nx - cx) / (d2 || 1), uy2 = (ny - cy) / (d2 || 1);
+    d += ` L${cx - ux1 * rr},${cy - uy1 * rr}`;
+    d += ` Q${cx},${cy} ${cx + ux2 * rr},${cy + uy2 * rr}`;
+  }
+  const last = pts[pts.length - 1];
+  return d + ` L${last[0]},${last[1]}`;
+}
+
 function drawWires() {
   const svg = $('#wire');
   if (!svg || getComputedStyle(svg).display === 'none') return;
@@ -1815,53 +1926,38 @@ function drawWires() {
   // 连线层和节点层共用同一套 pan / zoom，缩放后线才跟得住。
   svg.style.transform = `translate(${S.pan?.x || 0}px,${S.pan?.y || 0}px) scale(${S.zoom || 1})`;
   const out = S.nodes.find(n => n.kind === 'output');
-  const outEl = out ? document.querySelector(`.node[data-id="${out.id}"]`) : null;
-  if (!out || !outEl) { svg.innerHTML = ''; return; }
-  const outH = outEl.offsetHeight || CARD_H;
-  const outMidY = out.y + outH / 2;
-  const outX = out.x;
-  const boxes = S.nodes.filter(n => n.kind !== 'output' && Number.isFinite(n.x)).map(n => {
-    const el = document.querySelector(`.node[data-id="${n.id}"]`);
-    // 折叠态高度只有图片区，按真实 offsetHeight 算，否则线会飘在卡片外面。
-    const w = S.folded.has(n.id) ? CARD_FOLD_W : CARD_W;
-    const h = el ? (el.offsetHeight || CARD_H) : CARD_H;
-    return { x: n.x, y: n.y, w, h };
-  });
+  if (!out || !Number.isFinite(out.x)) { svg.innerHTML = ''; return; }
+  const outBox = _boxOf(out);
+  const boxes = S.nodes.filter(n => n.kind !== 'output' && Number.isFinite(n.x)).map(_boxOf);
   if (!boxes.length) { svg.innerHTML = ''; return; }
-  // 母线放在「最右卡片边缘」与「输出左缘」之间。
+
+  // 主干放在「最右卡片」与「输出左缘」之间的空隙里。
   const maxRight = Math.max(...boxes.map(b => b.x + b.w));
-  const gap = Math.max(10, outX - maxRight);
-  const busX = maxRight + Math.max(5, gap * 0.5);
+  const gap = Math.max(10, outBox.x - maxRight);
+  const busX = maxRight + Math.max(6, gap * 0.5);
+  const outMidY = outBox.y + outBox.h / 2;
+
+  const rows = _rowsOf(boxes);
   const parts = [];
-  const R = 8;
-  const connYs = [outMidY];
-  // 出线规则：
-  // 1) 右侧同一水平线上没有别的卡片挡着 → 直接从右缘横出，最干净；
-  // 2) 被挡住 → 从底边中点下折到本行通道（行间空隙里），再横着汇进母线。
-  // 两种情况都不会横穿卡片。
-  boxes.forEach(b => {
-    const right = b.x + b.w;
-    const cy = b.y + b.h / 2;
-    const blocked = boxes.some(o => o !== b && o.x >= right - 1 && o.x < busX
-      && cy > o.y + 4 && cy < o.y + o.h - 4);
-    if (!blocked) {
-      connYs.push(cy);
-      parts.push(`<circle class="port" cx="${right}" cy="${cy}" r="2.6"/>`);
-      parts.push(`<path d="M${right},${cy} H${busX}"/>`);
-      return;
-    }
-    const cx = b.x + b.w / 2;
-    const bottom = b.y + b.h;
-    const lane = bottom + 13;
-    connYs.push(lane);
-    parts.push(`<circle class="port" cx="${cx}" cy="${bottom}" r="2.6"/>`);
-    parts.push(`<path d="M${cx},${bottom} V${lane - R} Q${cx},${lane} ${cx + R},${lane} H${busX}"/>`);
+  const lanes = [];
+  rows.forEach(row => {
+    // 通道在本行最高卡片的下方，保证整行横穿都不会碰到卡片。
+    const lane = row.bottom + WIRE_LANE;
+    lanes.push(lane);
+    row.items.forEach(b => {
+      const cx = b.x + b.w / 2;
+      const bottom = b.y + b.h;
+      // 卡片底边中点 → 通道 → 右拐进主干。
+      parts.push(`<circle class="port" cx="${cx}" cy="${bottom}" r="2.4"/>`);
+      parts.push(`<path d="${_rounded([[cx, bottom], [cx, lane], [busX, lane]])}"/>`);
+    });
   });
-  // 母线把所有连接点串起来，再横着进输出。
-  const top = Math.min(...connYs);
-  const bot = Math.max(...connYs);
-  parts.push(`<path class="bus" d="M${busX},${top} V${bot}"/>`);
-  parts.push(`<path class="bus" d="M${busX},${outMidY} H${outX}"/>`);
+
+  // 主干：一条竖直曲线把所有通道串起来，再弯进输出左缘。
+  const top = Math.min(...lanes, outMidY);
+  const bot = Math.max(...lanes, outMidY);
+  parts.push(`<path class="bus" d="${_rounded([[busX, top], [busX, bot]])}"/>`);
+  parts.push(`<path class="bus" d="${_rounded([[busX, outMidY], [outBox.x, outMidY]])}"/>`);
   svg.innerHTML = parts.join('');
 }
 
@@ -2331,7 +2427,7 @@ function fitView() {
   const minX = Math.min(...list.map(n => n.x));
   const minY = Math.min(...list.map(n => n.y));
   const maxX = Math.max(...list.map(n => n.x + NODE_W));
-  const maxY = Math.max(...list.map(n => n.y + 150));
+  const maxY = Math.max(...list.map(n => n.y + nodeSize(n).h));
   const pad = 40;
   const bw = board.clientWidth, bh = board.clientHeight;
   const z = Math.max(ZOOM_MIN, Math.min(1, (bw - pad * 2) / Math.max(1, maxX - minX),

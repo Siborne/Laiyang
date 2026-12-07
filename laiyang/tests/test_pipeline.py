@@ -314,6 +314,24 @@ class ApiTests(unittest.TestCase):
             self.assertTrue(all(x["rel"] for x in lib[group]), group)
         self.assertTrue(lib["background_groups"])
 
+    def test_presets_expose_pixel_size(self):
+        """每个预设都要带原始宽高，画布才能按素材比例生成卡片。
+
+        构图 3:4 / 16:9 的图确实是 960×1280 / 1280×720；如果这里退回 null，
+        前端会把它们都当 1:1，横图被裁成方图。
+        """
+        st = self.get("/api/state")
+        lib = st["library"]
+        for group in ("cameras", "lights", "backgrounds", "motifs", "slots"):
+            for it in lib[group]:
+                self.assertIsInstance(it.get("size"), list, "%s/%s 缺 size" % (group, it["key"]))
+                self.assertGreater(it["size"][0], 0)
+                self.assertGreater(it["size"][1], 0)
+        slots = {s["key"]: s for s in st["slots"]}
+        self.assertEqual(slots["scene_34"]["size"], [960, 1280])
+        self.assertEqual(slots["scene_169"]["size"], [1280, 720])
+        self.assertEqual(slots["hero"]["size"], [1024, 1024])
+
     def test_job_returns_progress_and_fails_loudly(self):
         """后台任务要能轮询；一张图都没出时必须报 error，不能报「完成 0 张」。"""
         cat = self.get("/api/state")["categories"][0]

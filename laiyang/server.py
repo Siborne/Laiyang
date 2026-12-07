@@ -372,6 +372,29 @@ def _cat_preset_rel(kind, category, key):
     return ""
 
 
+_SIZE_CACHE = {}
+
+
+def _img_size(rel):
+    """预设图的原始宽高，前端按它决定卡片比例（16:9 / 3:4 / 1:1 …）。
+
+    只读文件头，不整张解码；结果按路径缓存，几百张预设也不会拖慢 /api/state。
+    """
+    if not rel:
+        return None
+    if rel in _SIZE_CACHE:
+        return _SIZE_CACHE[rel]
+    size = None
+    try:
+        from PIL import Image
+        with Image.open(_resolve(rel)) as im:
+            size = [im.size[0], im.size[1]]
+    except Exception:
+        size = None
+    _SIZE_CACHE[rel] = size
+    return size
+
+
 def _library():
     """素材库：与「发样单」解耦的可复用预设。
 
@@ -387,34 +410,44 @@ def _library():
         presets = {cat: _cat_preset_rel("camera", cat, key) for cat in cats}
         cams.append({"key": key, "label": cfg["label"], "rel": rel,
                      "presets": presets,
+                     "size": _img_size(rel),
+                     "sizes": {cat: _img_size(r) for cat, r in presets.items()},
                      "url": _url_for(_resolve(rel)) if rel else "",
                      "suffix": cfg["suffix"]})
     lights = []
     for key, cfg in figures.LIGHTS.items():
         rel = _preset_rel("light-" + key)
+        presets = {cat: _cat_preset_rel("light", cat, key) for cat in cats}
         lights.append({"key": key, "label": cfg["label"], "rel": rel,
-                       "presets": {cat: _cat_preset_rel("light", cat, key) for cat in cats},
+                       "presets": presets,
+                       "size": _img_size(rel),
+                       "sizes": {cat: _img_size(r) for cat, r in presets.items()},
                        "url": _url_for(_resolve(rel)) if rel else "",
                        "suffix": cfg["suffix"]})
     bgs = []
     for key, cfg in pipeline.BACKGROUNDS.items():
         rel = _preset_rel("bg-" + key)
         bgs.append({"key": key, "label": cfg["label"], "group": cfg["group"], "rel": rel,
+                    "size": _img_size(rel),
                     "url": _url_for(_resolve(rel)) if rel else ""})
     for g in sorted({b["group"] for b in bgs}):
         groups[g] = [b["key"] for b in bgs if b["group"] == g]
     slots = []
     for key, cfg in figures.SLOTS.items():
         rel = _preset_rel("slot-" + key)
+        presets = {cat: _cat_preset_rel("slot", cat, key) for cat in cats}
         slots.append({"key": key, "label": cfg["label"], "ratio": cfg["ratio"],
                       "note": cfg["note"], "layout": cfg.get("layout", ""),
                       "rel": rel,
-                      "presets": {cat: _cat_preset_rel("slot", cat, key) for cat in cats},
+                      "presets": presets,
+                      "size": _img_size(rel),
+                      "sizes": {cat: _img_size(r) for cat, r in presets.items()},
                       "url": _url_for(_resolve(rel)) if rel else ""})
     motifs = []
     for name in pipeline.MOTIFS:
         rel = _preset_rel("motif-" + name.replace(" ", ""))
         motifs.append({"key": name, "label": name, "rel": rel,
+                       "size": _img_size(rel),
                        "url": _url_for(_resolve(rel)) if rel else ""})
     return {"cameras": cams, "lights": lights, "backgrounds": bgs,
             "background_groups": groups, "slots": slots, "motifs": motifs}
@@ -701,6 +734,7 @@ class Handler(BaseHTTPRequestHandler):
             payload["slots"] = [{"key": k, "label": v["label"], "ratio": v["ratio"],
                                  "note": v["note"], "layout": v.get("layout", ""),
                                  "preset": payload.get("slot_presets", {}).get(k),
+                                 "size": _img_size(payload.get("slot_presets", {}).get(k)),
                                  "presets": payload.get("slot_presets_by_cat", {}).get(k, {})}
                                 for k, v in figures.SLOTS.items()]
             payload["default_slots"] = figures.DEFAULT_SLOTS
@@ -766,10 +800,11 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 with Image.open(fp) as im:
                     im.verify()
+                    size = [im.size[0], im.size[1]]
             except Exception:
                 return self._send(400, {"error": "纹样不是有效图片"})
             return self._send(200, {"ok": True, "path": fp,
-                                    "url": _url_for(fp)})
+                                    "size": size, "url": _url_for(fp)})
 
         if u.path == "/api/cutout":
             b64 = data.get("image") or ""
@@ -790,8 +825,13 @@ class Handler(BaseHTTPRequestHandler):
             fp = os.path.join(OUT, name)
             with open(fp, "wb") as f:
                 f.write(png)
+            try:
+                with Image.open(fp) as im:
+                    size = [im.size[0], im.size[1]]
+            except Exception:
+                size = None
             return self._send(200, {"ok": True, "method": method,
-                                    "path": fp, "url": _url_for(fp)})
+                                    "path": fp, "size": size, "url": _url_for(fp)})
 
         if u.path == "/api/upload":
             b64 = data.get("image") or ""
@@ -810,8 +850,14 @@ class Handler(BaseHTTPRequestHandler):
             fp = os.path.join(UPLOADS, name)
             with open(fp, "wb") as f:
                 f.write(raw)
+            # 上传图也要带真实宽高：画布卡片按它的比例决定形状。
+            try:
+                with Image.open(fp) as im:
+                    size = [im.size[0], im.size[1]]
+            except Exception:
+                size = None
             return self._send(200, {"ok": True, "path": fp, "rel": _rel_for(fp),
-                                    "url": _url_for(fp)})
+                                    "size": size, "url": _url_for(fp)})
 
         if u.path == "/api/audit":
             category = data.get("category") or "ceramic"
